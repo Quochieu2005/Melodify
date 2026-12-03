@@ -21,7 +21,7 @@ export default function HomePage() {
           <HomeTopicsSection genres={home.genres} topics={home.topics} />
           <AlbumHotSection albums={home.albums} />
           <RankingSection charts={home.charts} />
-          <MusicDiscoverySections playlists={home.playlists} discovery={home.discovery} trendingArtists={home.trending_artists} />
+          <MusicDiscoverySections playlists={home.playlists} mostPlayedPlaylists={home.most_played_playlists ?? []} mostFavoritedPlaylists={home.most_favorited_playlists ?? []} discovery={home.discovery} trendingArtists={home.trending_artists} />
         </> : <div className="mt-12 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6" aria-label="Đang tải trang chủ">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-xl bg-white/10" />)}</div>}
       </div>
     </main>

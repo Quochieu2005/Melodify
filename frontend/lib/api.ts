@@ -242,6 +242,10 @@ export type HomeBootstrap = {
   playlists: Playlist[];
   discovery: HomeDiscovery;
   trending_artists: HomeTrendingArtist[];
+  /** Public playlists ordered by how often their songs are listened to. */
+  most_played_playlists?: Playlist[];
+  /** Public playlists ordered by how many people favorited them. */
+  most_favorited_playlists?: Playlist[];
 };
 
 export type Artist = {

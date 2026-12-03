@@ -8,11 +8,15 @@ use App\Models\ArtistFollower;
 use App\Models\ArtistViewEvent;
 use App\Models\Favorite;
 use App\Models\Genre;
+use App\Models\Playlist;
+use App\Models\PlaylistFavorite;
+use App\Models\PlaylistSong;
 use App\Models\Song;
 use App\Models\SongArtist;
 use App\Models\SongAudioFile;
 use App\Models\SongGenre;
 use App\Models\SongPlayEvent;
+use App\Services\Analytics\EventCounts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -112,7 +116,7 @@ trait BuildsHomeFeeds
     {
         $dateKey = now(config('app.timezone', 'Asia/Ho_Chi_Minh'))->toDateString();
         $revision = $this->catalogContentRevision();
-        $payload = Cache::store('file')->flexible('api:home-bootstrap:v21:'.$dateKey.':'.$revision, [60, 300], function () use ($dateKey): array {
+        $payload = Cache::store('file')->flexible('api:home-bootstrap:v23:'.$dateKey.':'.$revision, [60, 300], function () use ($dateKey): array {
             $banners = $this->responsePayload($this->banners(Request::create('/api/v1/banners', 'GET', [
                 'daily' => 1,
                 'limit' => 5,
@@ -141,6 +145,8 @@ trait BuildsHomeFeeds
                     'genres' => data_get($genres, 'data', []),
                     'albums' => data_get($albums, 'data', []),
                     'playlists' => data_get($playlists, 'data', []),
+                    'most_played_playlists' => $this->mostPlayedPlaylists(),
+                    'most_favorited_playlists' => $this->mostFavoritedPlaylists(),
                     'discovery' => data_get($discovery, 'data', [
                         'single_new_releases' => [],
                         'popular_songs' => [],
@@ -155,6 +161,68 @@ trait BuildsHomeFeeds
         });
 
         return response()->json($payload);
+    }
+
+    /**
+     * Public playlists ordered by how often their songs have been listened to. There is no "played from this
+     * playlist" record, so a playlist's listens are the listens of the songs it holds. Playlists nobody has
+     * listened to are left out.
+     */
+    private function mostPlayedPlaylists(int $limit = 8): array
+    {
+        $plays = EventCounts::by(SongPlayEvent::class, 'song_id');
+        if ($plays === []) {
+            return [];
+        }
+
+        $totals = [];
+        foreach (PlaylistSong::query()->whereIn('song_id', array_map('strval', array_keys($plays)))->get(['playlist_id', 'song_id']) as $link) {
+            $playlistId = (string) $link->playlist_id;
+            $totals[$playlistId] = ($totals[$playlistId] ?? 0) + ($plays[(string) $link->song_id] ?? 0);
+        }
+
+        return $this->rankedPublicPlaylists($totals, $limit);
+    }
+
+    /** Public playlists ordered by how many people added them to their favorites. */
+    private function mostFavoritedPlaylists(int $limit = 8): array
+    {
+        return $this->rankedPublicPlaylists(EventCounts::by(PlaylistFavorite::class, 'playlist_id'), $limit);
+    }
+
+    /**
+     * The public playlists with the highest totals, highest first.
+     *
+     * @param  array<string, int>  $totals  playlist id => score
+     */
+    private function rankedPublicPlaylists(array $totals, int $limit): array
+    {
+        if ($totals === []) {
+            return [];
+        }
+
+        $playlists = Playlist::query()
+            ->whereIn('_id', array_map('strval', array_keys($totals)))
+            ->where('status', 'active')
+            ->where('visibility', 'public')
+            ->get()
+            ->sortByDesc(fn (Playlist $playlist): int => $totals[(string) $playlist->getKey()] ?? 0)
+            ->take($limit)
+            ->values();
+        if ($playlists->isEmpty()) {
+            return [];
+        }
+
+        $ids = $playlists->map(fn (Playlist $playlist): string => (string) $playlist->getKey())->all();
+        $songCounts = EventCounts::by(PlaylistSong::class, 'playlist_id', match: ['playlist_id' => ['$in' => $ids]]);
+        $artists = $this->playlistArtistsForCollection($playlists);
+
+        return $playlists->map(fn (Playlist $playlist): array => $this->playlistData(
+            $playlist,
+            false,
+            $artists[(string) $playlist->getKey()] ?? [],
+            (int) ($songCounts[(string) $playlist->getKey()] ?? 0),
+        ))->all();
     }
 
     private function trendingArtistsForHome(int $limit = 4): array
