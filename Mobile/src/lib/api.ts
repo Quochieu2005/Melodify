@@ -255,6 +255,10 @@ export type HomeBootstrap = {
   playlists: Playlist[];
   discovery: { single_new_releases: Song[]; popular_songs: Song[] };
   trending_artists: TrendingArtist[];
+  /** Public playlists by how often their songs are listened to (absent in a home saved by an older version). */
+  most_played_playlists?: Playlist[];
+  /** Public playlists by how many people favorited them. */
+  most_favorited_playlists?: Playlist[];
 };
 
 type HomeBootstrapResponse = {
