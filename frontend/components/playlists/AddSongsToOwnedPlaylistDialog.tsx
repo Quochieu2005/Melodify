@@ -178,26 +178,37 @@ export function AddSongsToOwnedPlaylistDialog({
       return section.title === 'Nghe gần đây';
     });
 
+  // Loads the songs of the opened source. Leaving it (back, another source, closing) drops the late answer, so one
+  // source's songs can never be listed under another's name.
+  useEffect(() => {
+    if (!selectedSource || selectedSource.songs) return;
+    let cancelled = false;
+    const load = selectedSource.kind === 'album'
+      ? getAlbum(selectedSource.slug || selectedSource.id, getVisitorId())
+      : getPlaylist(selectedSource.slug || selectedSource.id, getVisitorId());
+    load
+      .then((response) => {
+        if (!cancelled) setSourceSongs(response.data.songs ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setError('Không thể tải danh sách bài hát từ mục này. Vui lòng thử lại.');
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingSongs(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSource]);
+
   if (!open) return null;
 
-  const openSource = async (source: SongSource) => {
+  const openSource = (source: SongSource) => {
     setError('');
     setStatus('');
     setSelectedSource(source);
     setSourceSongs(source.songs ?? []);
-    if (source.songs) return;
-
-    setIsLoadingSongs(true);
-    try {
-      const response = source.kind === 'album'
-        ? await getAlbum(source.slug || source.id, getVisitorId())
-        : await getPlaylist(source.slug || source.id, getVisitorId());
-      setSourceSongs(response.data.songs ?? []);
-    } catch {
-      setError('Không thể tải danh sách bài hát từ mục này. Vui lòng thử lại.');
-    } finally {
-      setIsLoadingSongs(false);
-    }
+    setIsLoadingSongs(!source.songs);
   };
 
   const addSong = async (song: Song) => {
@@ -258,7 +269,7 @@ export function AddSongsToOwnedPlaylistDialog({
                   {activeTab === 'all' ? <h3 className="mb-2 text-lg font-extrabold">{section.title}</h3> : null}
                   <div className="space-y-1">
                     {section.sources.map((source) => (
-                      <button key={source.key} type="button" onClick={() => void openSource(source)} className="group flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
+                      <button key={source.key} type="button" onClick={() => openSource(source)} className="group flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
                         <span role="img" aria-label={`Ảnh bìa ${source.title}`} className="grid size-[68px] shrink-0 place-items-center overflow-hidden rounded-md bg-[#393b3a] bg-cover bg-center" style={source.coverUrl ? { backgroundImage: `url("${source.coverUrl}")` } : undefined}>
                           {!source.coverUrl ? <span aria-hidden="true" className="text-3xl">{source.kind === 'favorite-songs' ? '♥' : '♫'}</span> : null}
                         </span>

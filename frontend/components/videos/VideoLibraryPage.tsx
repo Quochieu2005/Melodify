@@ -41,7 +41,7 @@ export default function VideoLibraryPage() {
   return (
     <main className="min-h-[calc(100vh-80px)] overflow-x-hidden bg-[#202a28] px-5 pb-24 pt-8 text-white sm:px-8 lg:px-10">
       <div className="mx-auto w-full max-w-[1582px]">
-        <h1 className="text-[34px] font-bold tracking-tight sm:text-[42px]">Videos</h1>
+        <h1 className="text-[34px] font-bold tracking-tight sm:text-[42px]">Video</h1>
 
         {error ? <p role="alert" className="mt-6 rounded-xl border border-red-300/15 bg-red-400/[0.08] px-5 py-4 text-sm text-red-200">{error}</p> : null}
         {loading ? <div role="status" aria-label="Đang tải danh sách video" className="mt-6 grid grid-cols-1 gap-x-6 gap-y-8 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{Array.from({ length: 8 }, (_, index) => <div key={index} className="aspect-video animate-pulse rounded-xl bg-white/[0.06]" />)}</div> : null}

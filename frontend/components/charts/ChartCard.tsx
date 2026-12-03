@@ -20,7 +20,7 @@ function PauseIcon() {
 function Trend({ value }: { value: ChartSong['trend'] }) {
   if (value === 'up') return <span className="text-[10px] text-cyan-300">▲</span>;
   if (value === 'down') return <span className="text-[10px] text-rose-400">▼</span>;
-  return <span className="text-xs text-white/45">−</span>;
+  return null;
 }
 
 function PublisherMark() {
