@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArtistLink, ArtistNames } from "@/components/artists";
 import { PlayGlyph } from "@/components/icons/PlayGlyph";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { usePlayerControls } from "@/components/player";
 import { AddSongsToPlaylistDialog } from "@/components/playlists/AddSongsToPlaylistDialog";
 import { SongRowActionMenu } from "@/components/songs/SongRowActionMenu";
@@ -109,9 +110,11 @@ function ChartSongRow({
       <div className="relative grid size-6 place-items-center">
         <div className={`flex flex-col items-center justify-center gap-1 text-center text-sm text-white/70 ${rankVisibility}`}>
           <span className="font-bold text-white">{song.rank}</span>
-          <span className={song.trend === "up" ? "text-[10px] text-cyan-300" : song.trend === "down" ? "text-[10px] text-rose-400" : "text-xs text-white/45"}>
-            {song.trend === "up" ? "▲" : song.trend === "down" ? "▼" : "−"}
-          </span>
+          {song.trend === "up" || song.trend === "down" ? (
+            <span className={song.trend === "up" ? "text-[10px] text-cyan-300" : "text-[10px] text-rose-400"}>
+              {song.trend === "up" ? "▲" : "▼"}
+            </span>
+          ) : null}
         </div>
         <div className={`absolute inset-0 grid place-items-center ${checkboxVisibility}`}>
           <SelectionCheckbox checked={checked} label={`Chọn bài ${song.title}`} onChange={onToggle} />
@@ -315,7 +318,7 @@ export default function ChartDetailPage({ slug }: { slug: string }) {
         window.open(facebookUrl, "_blank", "noopener,noreferrer,width=680,height=640");
         shareStarted = true;
       } else {
-        await navigator.clipboard.writeText(url);
+        await copyTextToClipboard(url);
         shareStarted = true;
       }
 
@@ -361,7 +364,7 @@ export default function ChartDetailPage({ slug }: { slug: string }) {
           <div className="flex min-w-0 flex-col lg:min-h-[260px]">
             {" "}
             <p className="text-[13px] text-white/55">
-              Chart&nbsp; · &nbsp;{chart.song_count || songs.length} bài hát
+              Bảng xếp hạng&nbsp; · &nbsp;{chart.song_count || songs.length} bài hát
             </p>{" "}
             <h1
               className="mt-4 max-w-4xl text-3xl font-bold leading-tight sm:text-5xl"
@@ -474,7 +477,7 @@ export default function ChartDetailPage({ slug }: { slug: string }) {
             </ol>
           ) : (
             <p className="mt-5 rounded-lg bg-white/10 px-4 py-5 text-sm text-white/70">
-              Chart chưa có bài hát.
+              Bảng xếp hạng chưa có bài hát.
             </p>
           )}{" "}
         </section>{" "}

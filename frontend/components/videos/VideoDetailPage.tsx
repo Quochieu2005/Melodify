@@ -95,6 +95,15 @@ export default function VideoDetailPage({ slug }: { slug: string }) {
     return () => { cancelled = true; };
   }, [slug]);
 
+  useEffect(() => {
+    if (!reportOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setReportOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [reportOpen]);
+
   const handleFavorite = async () => {
     if (!video || pendingAction) return;
     const wasFavorite = Boolean(video.is_favorite);
