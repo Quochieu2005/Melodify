@@ -248,6 +248,9 @@ export default function HomeScreen() {
             <CatalogSection title="Thể loại" cardWidth={catalogCardWidth} items={genres.map((item) => ({ id: item.id, name: item.name, image: item.image_url, route: '/genre/' + (item.slug || item.id) }))} onPress={(route) => router.push(route as never)} />
             <CatalogSection title="Album" cardWidth={albumCardWidth} items={albums.map((item) => ({ id: item.id, name: item.title, image: item.cover_url, route: '/album/' + (item.slug || item.id) }))} onPress={(route) => router.push(route as never)} />
             <CatalogSection title="Playlist" cardWidth={catalogCardWidth} items={playlists.map((item) => ({ id: item.id, name: item.name, image: item.cover_url, route: '/playlist/' + (item.slug || item.id) }))} onPress={(route) => router.push(route as never)} />
+            {([['Playlist Nghe Nhiều Nhất', home?.most_played_playlists], ['Playlist Được Yêu Thích Nhất', home?.most_favorited_playlists]] as const).map(([title, list]) => (
+              <CatalogSection key={title} title={title} cardWidth={catalogCardWidth} items={(list ?? []).map((item) => ({ id: item.id, name: item.name, image: item.cover_url, route: '/playlist/' + (item.slug || item.id) }))} onPress={(route) => router.push(route as never)} />
+            ))}
       </ScrollPage>
     </AppShell>
   );
