@@ -245,7 +245,7 @@ trait RecordsEngagement
 
         $dateKey = now(config('app.timezone', 'Asia/Ho_Chi_Minh'))->toDateString();
         $revision = $this->catalogContentRevision();
-        Cache::store('file')->forget('api:home-bootstrap:v21:'.$dateKey.':'.$revision);
+        Cache::store('file')->forget('api:home-bootstrap:v23:'.$dateKey.':'.$revision);
         Cache::store('file')->forget('api:trending-artists:v8:'.$dateKey.':'.$revision);
 
         return response()->json(['recorded' => true]);

@@ -128,7 +128,7 @@ class AdminPerformanceTest extends TestCase
         $this->assertNotSame($before, $revision, 'the edit bumps the catalog revision');
         $dateKey = now(config('app.timezone', 'Asia/Ho_Chi_Minh'))->toDateString();
         $this->assertTrue(
-            Cache::store('file')->has('api:home-bootstrap:v21:'.$dateKey.':'.$revision),
+            Cache::store('file')->has('api:home-bootstrap:v23:'.$dateKey.':'.$revision),
             'the home bootstrap for the new revision is already cached when the first visitor arrives',
         );
     }

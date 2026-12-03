@@ -20,7 +20,7 @@ PROBE = """(headingId) => {
   const heading = document.getElementById(headingId);
   if (!heading) return null;
   const section = heading.closest('section');
-  const grids = [...section.querySelectorAll('div')].filter((el) => getComputedStyle(el).display === 'grid' && el.children.length > 1);
+  const grids = [...section.querySelectorAll('div')].filter((el) => getComputedStyle(el).display === 'grid' && el.children.length > 0);
   const grid = grids[0];
   if (!grid) return null;
   const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
@@ -40,7 +40,8 @@ SECTIONS = {
     'Album Hot': 'album-hot-heading',
     'Nghệ Sĩ Thịnh Hành': 'trending-artists-heading',
     'Playlist nổi bật': 'top-playlists-heading',
-    'Playlist Melodify': 'all-playlists-heading',
+    'Playlist Nghe Nhiều Nhất': 'all-playlists-heading',
+    'Playlist Được Yêu Thích Nhất': 'favorite-playlists-heading',
 }
 
 
