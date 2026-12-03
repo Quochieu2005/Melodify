@@ -323,7 +323,7 @@ export default function RecentlyPlayedPage() {
   return (
     <main className="min-h-[calc(100vh-80px)] overflow-x-auto bg-[#202a28] px-4 pb-12 pt-6 text-white sm:px-8 lg:px-8">
       <div className="mx-auto min-w-[760px] max-w-[1582px]">
-        <h1 className="text-[34px] font-extrabold tracking-[-0.04em]">Recently played</h1>
+        <h1 className="text-[34px] font-extrabold tracking-[-0.04em]">Nghe gần đây</h1>
         <div role="tablist" aria-label="Các mục nghe gần đây" className="mt-7 flex gap-9 border-b border-white/10">
           {tabs.map((tab) => (
             <button key={tab.value} type="button" role="tab" aria-selected={activeTab === tab.value} onClick={() => changeTab(tab.value)} className={['relative pb-3 text-base font-semibold outline-none transition-colors focus-visible:text-cyan-300', activeTab === tab.value ? 'text-white' : 'text-white/50 hover:text-white'].join(' ')}>
