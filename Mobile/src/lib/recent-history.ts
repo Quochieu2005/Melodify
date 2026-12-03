@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { getRecentHistory, recordRecentVisit, type RecentHistoryCard, type Song } from './api';
+import { deleteRecentHistory, getRecentHistory, recordRecentVisit, type RecentHistoryCard, type Song } from './api';
 
 const RECENT_SONGS_KEY = 'melodify_mobile_recent_songs';
 const RECENT_ENTITIES_KEY = 'melodify_mobile_recent_entities';
@@ -80,6 +80,23 @@ export async function syncRecentFromServer(): Promise<void> {
     AsyncStorage.setItem(RECENT_SONGS_KEY, JSON.stringify([...songs, ...keptSongs].slice(0, MAX_RECENT_SONGS))),
     AsyncStorage.setItem(RECENT_ENTITIES_KEY, JSON.stringify([...entities, ...keptEntities].slice(0, MAX_RECENT_ENTITIES))),
   ]);
+}
+
+/** Removes items of one category from this device and, for catalog items, from the server. */
+export async function removeRecentItems(category: 'song' | RecentEntityKind, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  const serverIds = ids.filter((id) => SERVER_ID.test(id));
+  if (serverIds.length) await deleteRecentHistory(category, serverIds);
+  const removed = new Set(ids);
+  if (category === 'song') {
+    const songs = await getRecentSongs();
+    await AsyncStorage.setItem(RECENT_SONGS_KEY, JSON.stringify(songs.filter((song) => !removed.has(song.id))));
+  } else {
+    const entities = await getRecentEntities();
+    await AsyncStorage.setItem(RECENT_ENTITIES_KEY, JSON.stringify(entities.filter((entity) => entity.kind !== category || !removed.has(entity.id))));
+  }
+  // Opening one of them again must be reported again.
+  ids.forEach((id) => lastReported.delete(category + ':' + id));
 }
 
 export async function getRecentSongs(): Promise<RecentSong[]> {

@@ -15,6 +15,7 @@ use App\Models\ArtistFollower;
 use App\Models\Banner;
 use App\Models\ChartShare;
 use App\Models\Favorite;
+use App\Models\FavoriteShare;
 use App\Models\Genre;
 use App\Models\Playlist;
 use App\Models\PlaylistFavorite;
@@ -29,6 +30,7 @@ use App\Models\SongShare;
 use App\Models\SongVideo;
 use App\Models\Topic;
 use App\Models\TopicSong;
+use App\Models\User;
 use App\Models\VideoFavorite;
 use App\Services\Analytics\EventCounts;
 use App\Services\Music\LyricsClient;
@@ -453,14 +455,11 @@ class CatalogController extends Controller
         ]);
     }
 
-    public function favoriteSongs(Request $request): JsonResponse
+    /** The account's favorite song ids in the order it arranged them (newest first until it does). */
+    private function orderedFavoriteSongIds(string $userId): Collection
     {
-        $user = $request->user();
-        abort_unless($user, 401, 'Vui lòng đăng nhập để xem bài hát yêu thích.');
-
-        $actorId = (string) $user->getKey();
         $favorites = Favorite::query()
-            ->where('user_id', $actorId)
+            ->where('user_id', $userId)
             ->get(['song_id', 'sort_order', 'created_at']);
         $hasCustomOrder = $favorites->contains(fn (Favorite $favorite): bool => $favorite->getAttribute('sort_order') !== null);
         if ($hasCustomOrder) {
@@ -474,12 +473,44 @@ class CatalogController extends Controller
         } else {
             $favorites = $favorites->sortByDesc('created_at');
         }
-        $songIds = $favorites
+
+        return $favorites
             ->pluck('song_id')
             ->map(fn ($songId): string => (string) $songId)
             ->filter()
             ->unique()
             ->values();
+    }
+
+    /** What a person holding a favorites share link sees: public songs only, nothing about the viewer's own library. */
+    public function sharedFavorites(string $token): JsonResponse
+    {
+        $share = FavoriteShare::query()->where('token', $token)->first();
+        $owner = $share ? User::query()->where('status', 'active')->find($share->user_id) : null;
+        abort_unless($owner, 404, 'Liên kết chia sẻ không còn tồn tại.');
+
+        $songIds = $this->orderedFavoriteSongIds((string) $owner->getKey())->take(self::DETAIL_SONG_LIMIT);
+        $songsById = $songIds->isEmpty() ? collect() : Song::query()
+            ->whereIn((new Song)->getKeyName(), $songIds->all())
+            ->whereIn('status', ['published', 'draft'])
+            ->get()
+            ->keyBy(fn (Song $song): string => (string) $song->getKey());
+        $ordered = $songIds->map(fn (string $songId): ?Song => $songsById->get($songId))->filter()->values();
+
+        return response()->json([
+            'data' => [
+                'owner' => ['name' => (string) ($owner->name ?: $owner->username ?: 'Người dùng Melodify'), 'avatar_url' => $owner->avatar_url],
+                'songs' => $this->localSongsData($ordered),
+            ],
+        ])->header('Cache-Control', 'no-store');
+    }
+
+    public function favoriteSongs(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user, 401, 'Vui lòng đăng nhập để xem bài hát yêu thích.');
+
+        $songIds = $this->orderedFavoriteSongIds((string) $user->getKey());
 
         if ($songIds->isEmpty()) {
             return response()->json(['data' => [], 'meta' => ['total' => 0]]);

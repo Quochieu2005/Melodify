@@ -280,6 +280,7 @@ export function FullPlayerModal({ visible, onClose }: FullPlayerModalProps) {
                 <SyncedLyricsView
                   lyrics={parsedLyrics}
                   plainText={track.lyrics?.[0]?.content}
+                  source={track.lyrics?.[0]?.source}
                   activeLyricIndex={activeLyricIndex}
                   onSeekToLine={seekTo}
                   containerHeight={lyricsContainerHeight}

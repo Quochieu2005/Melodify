@@ -1567,6 +1567,19 @@ export function deleteRecentHistory(category: RecentHistoryCard["category"], ids
   });
 }
 
+/** The signed-in account's favorites share link: a token while sharing is on, null while it is off. */
+export function createFavoriteShare() {
+  return apiFetch<{ data: { token: string | null } }>("/v1/me/favorites/share", { method: "POST" });
+}
+
+export function deleteFavoriteShare() {
+  return apiFetch<{ data: { token: string | null } }>("/v1/me/favorites/share", { method: "DELETE" });
+}
+
+export function getSharedFavorites(token: string) {
+  return apiFetch<{ data: { owner: { name: string; avatar_url: string | null }; songs: Song[] } }>(`/v1/shared/favorites/${encodeURIComponent(token)}`, { cache: "no-store" });
+}
+
 export function getVisitorId() {
   if (typeof window === "undefined") return "";
   if (inMemoryVisitorId) return inMemoryVisitorId;

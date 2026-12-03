@@ -17,6 +17,8 @@ type SyncedLyricsViewProps = {
   activeLyricIndex: number;
   onSeekToLine: (seconds: number) => void;
   containerHeight?: number;
+  /** Where the lyrics came from; the NCT credit is shown only for theirs. */
+  source?: string | null;
 };
 
 const APPROX_LINE_HEIGHT = 52;
@@ -27,8 +29,10 @@ export function SyncedLyricsView({
   activeLyricIndex,
   onSeekToLine,
   containerHeight = 440,
+  source,
 }: SyncedLyricsViewProps) {
   const styles = useAdaptiveStyles(baseStyles);
+  const fromNct = /nhaccuatui|nct/i.test(source ?? '');
   const scrollViewRef = useRef<ScrollViewInstance | null>(null);
   const lineOffsets = useRef<{ [index: number]: number }>({});
 
@@ -89,9 +93,9 @@ export function SyncedLyricsView({
             );
           })}
 
-          <Text style={styles.providerCredit}>
+          {fromNct ? <Text style={styles.providerCredit}>
             Cung cấp bởi NCT Sound2Words
-          </Text>
+          </Text> : null}
         </ScrollView>
       ) : plainText && plainText.trim() ? (
         <ScrollView
@@ -99,9 +103,9 @@ export function SyncedLyricsView({
           contentContainerStyle={styles.plainScrollContent}
         >
           <Text style={styles.plainLyrics}>{plainText.trim()}</Text>
-          <Text style={styles.providerCredit}>
+          {fromNct ? <Text style={styles.providerCredit}>
             Cung cấp bởi NCT Sound2Words
-          </Text>
+          </Text> : null}
         </ScrollView>
       ) : (
         <View style={styles.emptyContainer}>
