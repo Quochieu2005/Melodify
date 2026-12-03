@@ -51,6 +51,21 @@ class AuthenticationTest extends TestCase
             ->assertRedirect(route('admin.login'));
     }
 
+    public function test_opening_the_logout_address_redirects_and_signs_nobody_out(): void
+    {
+        $this->get('/admin/logout')->assertRedirect(route('admin.login'));
+
+        $admin = new Admin([
+            'name' => 'Test Admin',
+            'email' => 'visit-logout@example.test',
+            'role' => 'super_admin',
+            'status' => 'active',
+            'is_active' => true,
+        ]);
+        $this->actingAs($admin, 'admin')->get('/admin/logout')->assertRedirect(route('admin.dashboard'));
+        $this->assertAuthenticated('admin');
+    }
+
     public function test_login_requires_an_email_and_password(): void
     {
         $this->post(route('admin.login.store'), [])
