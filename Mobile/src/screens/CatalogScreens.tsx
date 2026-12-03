@@ -293,6 +293,7 @@ export function SongDetailScreen() {
                 <SyncedLyricsView
                   lyrics={songParsedLyrics}
                   plainText={song.lyrics[0]?.plain_lyrics || song.lyrics[0]?.content}
+                  source={song.lyrics[0]?.source}
                   activeLyricIndex={isThisTrackPlaying ? activeLyricIndex : -1}
                   onSeekToLine={handleSeek}
                   containerHeight={320}

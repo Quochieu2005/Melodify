@@ -134,6 +134,8 @@ export type Lyric = {
   is_synced: boolean;
   plain_lyrics?: string | null;
   synced_lyrics?: string | null;
+  /** Where the text came from, e.g. "NhacCuaTui". */
+  source?: string | null;
 };
 
 export type Artist = {
@@ -442,6 +444,14 @@ export async function getRecentHistory() {
 export async function recordRecentVisit(category: RecentHistoryCard['category'], id: string) {
   const visitorId = await getVisitorId();
   return apiFetch<{ recorded: boolean }>('/v1/me/recent', jsonRequest({ category, id, visitor_id: visitorId }));
+}
+
+export async function deleteRecentHistory(category: RecentHistoryCard['category'], ids: string[]) {
+  const visitorId = await getVisitorId();
+  return apiFetch<{ deleted: number }>('/v1/me/recent', {
+    method: 'DELETE',
+    body: JSON.stringify({ category, ids, visitor_id: visitorId }),
+  });
 }
 
 export async function getVisitorId(): Promise<string> {

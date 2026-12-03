@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -57,6 +58,7 @@ import {
 import {
   getRecentEntities,
   getRecentSongs,
+  removeRecentItems,
   syncRecentFromServer,
   type RecentEntity,
   type RecentSong,
@@ -401,6 +403,7 @@ export function RecentScreen() {
   const [songs, setSongs] = useState<RecentSong[] | null>(null);
   const [entities, setEntities] = useState<RecentEntity[] | null>(null);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState(false);
   const [activeTab, setActiveTab] = useState<
     "song" | "playlist" | "album" | "artist"
   >("song");
@@ -481,6 +484,26 @@ export function RecentScreen() {
       ].map((item) => [item.id, item]),
     ).values(),
   );
+  // Only what was recorded itself can be removed; albums and artists derived from songs go with those songs.
+  const removable = activeTab === "song"
+    ? (songs ?? []).map((song) => ({ id: song.id, name: song.title }))
+    : (entities ?? []).filter((item) => item.kind === activeTab).map((item) => ({ id: item.id, name: item.name }));
+
+  const remove = (ids: string[], message: string) => {
+    Alert.alert("Xóa khỏi lịch sử?", message, [
+      { text: "Hủy", style: "cancel" },
+      {
+        text: "Xóa",
+        style: "destructive",
+        onPress: () => {
+          void removeRecentItems(activeTab, ids)
+            .then(reload)
+            .catch(() => Alert.alert("Không thể xóa", "Vui lòng thử lại khi có mạng."));
+        },
+      },
+    ]);
+  };
+
   const recentTabs = [
     { id: "song", label: "Bài hát" },
     { id: "playlist", label: "Playlist" },
@@ -530,6 +553,28 @@ export function RecentScreen() {
           <View style={{ flex: 1 }} />
           <AppIcon name="menu" color={theme.textMuted} size={21} />
         </Pressable>
+        {removable.length ? (
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 18, paddingVertical: 8 }}>
+            {editing ? (
+              <Pressable accessibilityRole="button" onPress={() => remove(removable.map((item) => item.id), "Toàn bộ mục trong tab này sẽ bị xóa.")}>
+                <Text style={{ color: "#F87171", fontWeight: "700" }}>Xóa tất cả</Text>
+              </Pressable>
+            ) : null}
+            <Pressable accessibilityRole="button" onPress={() => setEditing((value) => !value)}>
+              <Text style={{ color: theme.primary, fontWeight: "700" }}>{editing ? "Xong" : "Chỉnh sửa"}</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {editing
+          ? removable.map((item) => (
+              <View key={item.id} style={styles.entityRow}>
+                <Text numberOfLines={1} style={styles.entityName}>{item.name}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Xóa ${item.name}`} hitSlop={12} onPress={() => remove([item.id], item.name)}>
+                  <AppIcon name="trash" color={theme.textMuted} size={18} />
+                </Pressable>
+              </View>
+            ))
+          : null}
         {songs === null || entities === null || error ? (
           <StateMessage
             loading={(songs === null || entities === null) && !error}
@@ -537,7 +582,7 @@ export function RecentScreen() {
             onRetry={() => void reload()}
           />
         ) : null}
-        {activeTab === "song" && songs?.length
+        {!editing && activeTab === "song" && songs?.length
           ? songs.map((song) => (
               <SongRow
                 key={song.id}
@@ -546,7 +591,7 @@ export function RecentScreen() {
               />
             ))
           : null}
-        {activeTab === "album"
+        {!editing && activeTab === "album"
           ? recentAlbums.map((album) => (
               <Pressable
                 key={album.id}
@@ -559,7 +604,7 @@ export function RecentScreen() {
               </Pressable>
             ))
           : null}
-        {activeTab === "artist"
+        {!editing && activeTab === "artist"
           ? recentArtists.map((artist) => (
               <Pressable
                 key={artist.id}
@@ -588,7 +633,7 @@ export function RecentScreen() {
         !recentArtists.length ? (
           <StateMessage empty="Nghệ sĩ đã xem hoặc nghe gần đây sẽ xuất hiện tại đây." />
         ) : null}
-        {activeTab === "playlist" &&
+        {!editing && activeTab === "playlist" &&
         entities?.filter((item) => item.kind === "playlist").length
           ? entities
               .filter((item) => item.kind === "playlist")

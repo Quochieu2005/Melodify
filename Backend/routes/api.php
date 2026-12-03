@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\BrowserSocialAuthController;
 use App\Http\Controllers\Api\CatalogController;
+use App\Http\Controllers\Api\FavoriteShareController;
 use App\Http\Controllers\Api\FollowController;
 use App\Http\Controllers\Api\MediaTokenController;
 use App\Http\Controllers\Api\MobileSocialAuthController;
@@ -228,6 +229,15 @@ Route::prefix('v1')->name('api.v1.')->middleware(['admin.timing', 'api.user.opti
     Route::get('/home/discovery', [CatalogController::class, 'homeDiscovery'])->middleware('throttle:240,1,catalog')->name('home.discovery');
     Route::get('/songs', [CatalogController::class, 'songs'])->middleware('throttle:240,1,catalog')->name('songs.index');
     Route::get('/songs/popular', [CatalogController::class, 'popularSongs'])->middleware('throttle:240,1,catalog')->name('songs.popular');
+    Route::middleware(['api.user', 'throttle:30,1,favorite-share'])->group(function () {
+        Route::get('/me/favorites/share', [FavoriteShareController::class, 'show'])->name('me.favorites.share.show');
+        Route::post('/me/favorites/share', [FavoriteShareController::class, 'store'])->name('me.favorites.share.store');
+        Route::delete('/me/favorites/share', [FavoriteShareController::class, 'destroy'])->name('me.favorites.share.destroy');
+    });
+    Route::get('/shared/favorites/{token}', [CatalogController::class, 'sharedFavorites'])
+        ->where('token', '[A-Za-z0-9]{32}')
+        ->middleware('throttle:240,1,catalog')
+        ->name('shared.favorites');
     Route::get('/favorites/songs', [CatalogController::class, 'favoriteSongs'])
         ->middleware('api.user')
         ->name('favorites.songs');

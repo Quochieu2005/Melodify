@@ -11,7 +11,7 @@ import { AddSongsToPlaylistDialog } from '@/components/playlists/AddSongsToPlayl
 import { SongRowActionMenu } from '@/components/songs/SongRowActionMenu';
 import { downloadSongFiles } from '@/lib/song-actions';
 import { copyTextToClipboard } from '@/lib/clipboard';
-import {
+import { createFavoriteShare, deleteFavoriteShare,
   AUTH_USER_STORAGE_KEY,
   getVisitorId,
   listFavoriteSongs,
@@ -284,20 +284,47 @@ export default function FavoriteSongsPage() {
     setReloadKey((key) => key + 1);
   };
 
+  // Sharing creates a link only people holding it can open; the account can switch it off again.
   const handleShare = async (target: 'facebook' | 'copy_link') => {
-    const url = window.location.href;
+    if (isSharePending) return;
+    if (!authUser) {
+      setStatus('Đăng nhập để chia sẻ danh sách yêu thích của bạn.');
+      setIsShareOpen(false);
+      return;
+    }
+    setIsSharePending(true);
+    // Opened during the click so the browser does not block it; pointed at Facebook once the link exists.
+    const popup = target === 'facebook' ? window.open('about:blank', '_blank') : null;
+    if (popup) popup.opener = null;
+    try {
+      const { data } = await createFavoriteShare();
+      if (!data.token) throw new Error('missing token');
+      const url = `${window.location.origin}/favorite/shared/${data.token}`;
+      if (target === 'facebook') {
+        if (!popup) throw new Error('popup blocked');
+        popup.location.href = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`;
+        setStatus('Đã mở chia sẻ trên Facebook. Ai có liên kết đều xem được danh sách này.');
+      } else {
+        await copyTextToClipboard(url);
+        setStatus('Đã sao chép liên kết. Ai có liên kết đều xem được danh sách này.');
+      }
+    } catch {
+      popup?.close();
+      setStatus('Không thể tạo liên kết chia sẻ. Vui lòng thử lại.');
+    } finally {
+      setIsSharePending(false);
+      setIsShareOpen(false);
+    }
+  };
+
+  const handleStopSharing = async () => {
     if (isSharePending) return;
     setIsSharePending(true);
     try {
-      if (target === 'facebook') {
-        window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`, '_blank', 'noopener,noreferrer');
-        setStatus('Đã mở chia sẻ danh sách yêu thích trên Facebook.');
-      } else {
-        await copyTextToClipboard(url);
-        setStatus('Đã sao chép liên kết danh sách yêu thích.');
-      }
+      await deleteFavoriteShare();
+      setStatus('Đã tắt chia sẻ. Các liên kết đã gửi không còn xem được.');
     } catch {
-      setStatus(target === 'copy_link' ? 'Không thể sao chép liên kết. Vui lòng thử lại.' : 'Không thể mở cửa sổ chia sẻ Facebook.');
+      setStatus('Không thể tắt chia sẻ. Vui lòng thử lại.');
     } finally {
       setIsSharePending(false);
       setIsShareOpen(false);
@@ -386,7 +413,7 @@ export default function FavoriteSongsPage() {
                 </button>
                 <div ref={shareMenuRef} className="relative">
                   <button type="button" aria-label="Chia sẻ danh sách yêu thích" aria-haspopup="menu" aria-controls="favorite-share-menu" aria-expanded={isShareOpen} disabled={isSharePending} onClick={() => setIsShareOpen((open) => !open)} className="grid size-8 place-items-center rounded-full text-white outline-none transition-colors hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-[#00d3e5] disabled:opacity-60"><ShareIcon /></button>
-                  {isShareOpen ? <div id="favorite-share-menu" role="menu" aria-label="Chia sẻ danh sách yêu thích" className="absolute left-0 top-full z-30 mt-2 w-56 overflow-hidden rounded-xl border border-white/[0.06] bg-[#292c2b] p-1.5 text-[13px] font-bold text-white shadow-2xl"><button type="button" role="menuitem" disabled={isSharePending} onClick={() => void handleShare('facebook')} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-white/[0.09] hover:text-[#00d3e5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00d3e5] disabled:opacity-60"><FacebookIcon />Facebook</button><button type="button" role="menuitem" disabled={isSharePending} onClick={() => void handleShare('copy_link')} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-white/[0.09] hover:text-[#00d3e5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00d3e5] disabled:opacity-60"><CopyLinkIcon />Sao chép đường dẫn</button></div> : null}
+                  {isShareOpen ? <div id="favorite-share-menu" role="menu" aria-label="Chia sẻ danh sách yêu thích" className="absolute left-0 top-full z-30 mt-2 w-56 overflow-hidden rounded-xl border border-white/[0.06] bg-[#292c2b] p-1.5 text-[13px] font-bold text-white shadow-2xl"><button type="button" role="menuitem" disabled={isSharePending} onClick={() => void handleShare('facebook')} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-white/[0.09] hover:text-[#00d3e5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00d3e5] disabled:opacity-60"><FacebookIcon />Facebook</button><button type="button" role="menuitem" disabled={isSharePending} onClick={() => void handleShare('copy_link')} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-white/[0.09] hover:text-[#00d3e5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00d3e5] disabled:opacity-60"><CopyLinkIcon />Sao chép đường dẫn</button>{authUser ? <button type="button" role="menuitem" disabled={isSharePending} onClick={() => void handleStopSharing()} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-white/70 transition-colors hover:bg-white/[0.09] hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00d3e5] disabled:opacity-60">Tắt chia sẻ</button> : null}</div> : null}
                 </div>
                 <button type="button" aria-label="Tải lại danh sách yêu thích" onClick={refreshFavorites} className="grid size-10 place-items-center rounded-full bg-[#303c39] text-white outline-none transition-colors hover:bg-[#40504b] focus-visible:ring-2 focus-visible:ring-[#00d3e5]"><MoreIcon /></button>
               </div>
