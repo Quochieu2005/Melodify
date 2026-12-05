@@ -28,6 +28,8 @@ export type RecentSong = Pick<
   | 'publisher'
   | 'album'
   | 'preview_url'
+  | 'is_hot'
+  | 'preview_limit_seconds'
   | 'cover_url'
   | 'audio_url'
   | 'stream_url'
@@ -124,6 +126,8 @@ export async function recordRecentSong(song: Song): Promise<void> {
     publisher: song.publisher,
     album: song.album,
     preview_url: song.preview_url,
+    is_hot: song.is_hot,
+    preview_limit_seconds: song.preview_limit_seconds,
     cover_url: song.cover_url,
     audio_url: song.audio_url,
     stream_url: song.stream_url,
