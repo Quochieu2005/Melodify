@@ -1,82 +1,46 @@
-# 🎵 Online Music Streaming System
+# 🎵 Melodify – Hệ thống nghe nhạc trực tuyến
 
-Hệ thống nghe nhạc trực tuyến được xây dựng nhằm cung cấp một nền tảng nghe nhạc hiện đại, hỗ trợ người dùng khám phá, tìm kiếm và thưởng thức nội dung âm nhạc trực tuyến.
+Melodify gồm website, ứng dụng điện thoại và trang quản trị dùng chung một máy chủ. Đây là đề tài môn Thực tập cơ sở (INT13147), được xây dựng cho mục đích học tập.
 
-Dự án được phát triển theo mô hình Web Application và có định hướng mở rộng sang Mobile Application trong tương lai.
+**Mã nguồn và hướng dẫn cài đặt nằm ở nhánh [`test`](https://github.com/Quochieu2005/Melodify/tree/test).**
 
 ---
 
-## 📌 Giới thiệu dự án
+## 📌 Chức năng chính
 
-Hệ thống cung cấp các chức năng cơ bản của một nền tảng nghe nhạc trực tuyến như:
-
-* Đăng ký và đăng nhập tài khoản.
-* Đăng nhập bằng Google và Facebook.
-* Nghe nhạc trực tuyến.
-* Tìm kiếm bài hát, nghệ sĩ và album.
-* Quản lý playlist cá nhân.
-* Yêu thích bài hát.
-* Theo dõi nghệ sĩ.
-* Xem lịch sử nghe nhạc.
-* Gợi ý nội dung phù hợp với người dùng.
-* Hỗ trợ nội dung Premium.
-* Đăng ký và thanh toán các gói Premium.
-* Quản lý hệ thống dành cho quản trị viên.
+* Khám phá theo chủ đề, album, nghệ sĩ; tìm kiếm.
+* Phát nhạc, lời chạy theo bài, hàng chờ; trên điện thoại có tải bài về nghe khi mất mạng.
+* Tài khoản: mật khẩu, Google, Facebook, mã gửi về điện thoại, mã QR.
+* Thư viện cá nhân: yêu thích, danh sách phát, nghe gần đây, theo dõi, chia sẻ.
+* Bảng xếp hạng bài hát và danh sách phát.
+* Trang quản trị: quản lý nội dung, duyệt bài tải lên, người dùng, phân quyền.
+* Gói VIP qua cổng thanh toán (chưa thử bằng tiền thật).
 
 ---
 
 ## 💻 Công nghệ sử dụng
 
-**Frontend**
-
-* Next.js
-* React
-* TypeScript
-* Tailwind CSS
-
-**Backend**
-
-* PHP
-* Laravel
-* RESTful API
-
-**Database**
-
-* MongoDB
-* MongoDB Atlas
-
-**Deployment**
-
-* Vercel
-* Render
-* MongoDB Atlas
+| Phần | Công nghệ |
+|---|---|
+| Website | Next.js 16, React, TypeScript, Tailwind CSS |
+| Máy chủ và trang quản trị | Laravel 13, PHP 8.3 |
+| Ứng dụng điện thoại | Expo SDK 58, React Native |
+| Cơ sở dữ liệu | MongoDB Atlas |
+| Ảnh và nhạc | Cloudinary |
 
 ---
 
-## 🌿 Branch
+## 🌿 Nhánh
 
-Dự án được tổ chức với hai nhánh chính:
-
-```text
-main
-└── Giới thiệu tổng quan dự án
-
-develop
-└── Source code và tài liệu chi tiết
-```
-
-Nhánh `main` được sử dụng để giới thiệu tổng quan về dự án.
-
-Toàn bộ mã nguồn và thông tin chi tiết về cách cài đặt, cấu trúc hệ thống và phát triển dự án được đặt tại nhánh `develop`.
+| Nhánh | Nội dung |
+|---|---|
+| `main` | Giới thiệu dự án |
+| `test` | Mã nguồn đầy đủ |
 
 ---
 
 ## 🚀 Trạng thái
 
-> 🚧 Dự án đang trong quá trình phát triển.
+Website và trang quản trị chạy được trên máy phát triển. Ứng dụng điện thoại đã thử trên iPhone qua Expo Go; chưa thử trên Android và chưa đóng gói bản cài đặt.
 
----
-
-## 📄 Mục đích
-
-Dự án được xây dựng phục vụ mục đích học tập, nghiên cứu và thực hành phát triển ứng dụng Web Full-stack.
+Tài liệu chi tiết: [README của dự án](https://github.com/Quochieu2005/Melodify/blob/test/README.md).
