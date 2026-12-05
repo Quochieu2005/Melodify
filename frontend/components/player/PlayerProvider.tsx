@@ -144,8 +144,8 @@ function toPlayerTrack(song: Song, isPremium: boolean): PlayerTrack {
     ? song.preview_url || null
     : selectedQuality?.audio_url || song.audio_url || song.stream_url || song.preview_url || null;
   const rawDownloadUrl = selectedQuality?.download_url || song.download_url || null;
-  const audioUrl = audioUrlWithAccessToken(rawAudioUrl, vipRequired || Boolean(selectedQuality?.premium_only), isPremium);
-  const downloadUrl = audioUrlWithAccessToken(rawDownloadUrl, vipRequired || Boolean(selectedQuality?.premium_only), isPremium);
+  const audioUrl = audioUrlWithAccessToken(rawAudioUrl, isHot || vipRequired || Boolean(selectedQuality?.premium_only), isPremium);
+  const downloadUrl = audioUrlWithAccessToken(rawDownloadUrl, isHot || vipRequired || Boolean(selectedQuality?.premium_only), isPremium);
 
   return {
     id: song.id,
@@ -981,8 +981,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const isPremium = isPremiumRef.current;
     const nextTrack: PlayerTrack = {
       ...currentTrack,
-      audioUrl: audioUrlWithAccessToken(option.audio_url, currentTrack.premiumOnly || Boolean(option.premium_only), isPremium),
-      downloadUrl: audioUrlWithAccessToken(option.download_url, currentTrack.premiumOnly || Boolean(option.premium_only), isPremium),
+      audioUrl: audioUrlWithAccessToken(option.audio_url, currentTrack.isHot || currentTrack.premiumOnly || Boolean(option.premium_only), isPremium),
+      downloadUrl: audioUrlWithAccessToken(option.download_url, currentTrack.isHot || currentTrack.premiumOnly || Boolean(option.premium_only), isPremium),
       selectedQualityId: option.quality_id,
       qualityLabel: option.label,
     };
@@ -1042,10 +1042,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         isFavorite: refreshed.isFavorite,
         audioQualities: refreshed.audioQualities,
         audioUrl: !keepVipPreview && quality?.audio_url
-          ? audioUrlWithAccessToken(quality.audio_url, refreshed.premiumOnly || Boolean(quality.premium_only), isPremiumRef.current)
+          ? audioUrlWithAccessToken(quality.audio_url, refreshed.isHot || refreshed.premiumOnly || Boolean(quality.premium_only), isPremiumRef.current)
           : activeTrack.audioUrl,
         downloadUrl: !keepVipPreview && quality?.download_url
-          ? audioUrlWithAccessToken(quality.download_url, refreshed.premiumOnly || Boolean(quality.premium_only), isPremiumRef.current)
+          ? audioUrlWithAccessToken(quality.download_url, refreshed.isHot || refreshed.premiumOnly || Boolean(quality.premium_only), isPremiumRef.current)
           : refreshed.downloadUrl ?? activeTrack.downloadUrl,
         selectedQualityId: quality?.quality_id ?? activeTrack.selectedQualityId ?? null,
         qualityLabel: quality?.label ?? refreshed.qualityLabel ?? activeTrack.qualityLabel,

@@ -112,6 +112,9 @@ export type Song = {
   genre?: { id: string; name: string } | null;
   topics?: { id: string; name: string; type: string | null }[];
   premium_only?: boolean;
+  /** 1 = bài hot: người chưa có VIP chỉ nghe được đoạn đầu. */
+  is_hot?: number;
+  preview_limit_seconds?: number | null;
   audio_quality?: string | null;
   audio_qualities?: SongAudioQuality[];
   download_url?: string | null;
@@ -1096,18 +1099,8 @@ export function exchangeSocialLoginCode(
   }));
 }
 
-export function requestPhoneLoginOtp(phone: string) {
-  return apiFetch<{
-    message: string;
-    data: { phone: string; expires_at: string; resend_after_seconds: number };
-  }>('/v1/auth/phone/request-otp', jsonRequest({ phone }));
-}
-
-export function verifyPhoneLoginOtp(phone: string, code: string) {
-  return apiFetch<AuthResponse>(
-    '/v1/auth/phone/verify',
-    jsonRequest({ phone, code, remember: true, device_name: 'melodify-mobile' }),
-  );
+export function getPreviewLimit(song: Song, isPremium: boolean): number | null {
+  return !isPremium && Number(song.is_hot ?? 0) === 1 ? song.preview_limit_seconds ?? 30 : null;
 }
 
 export async function getAudioSource(
@@ -1119,6 +1112,10 @@ export async function getAudioSource(
   const qualities = song.audio_qualities ?? [];
   const authUser = await getSavedAuthUser();
   const isPremium = Number(authUser?.is_premium ?? 0) === 1;
+  // Tệp tải về là cả bài, nên không cho tải khi tài khoản chỉ được nghe thử.
+  if (purpose === 'download' && getPreviewLimit(song, isPremium) !== null) {
+    throw new Error('Tải bài hát này cần tài khoản VIP.');
+  }
   const selectedQuality = qualityId
     ? qualities.find((quality) => quality.quality_id === qualityId)
     : qualities.find((quality) => quality.available !== false && !quality.premium_only

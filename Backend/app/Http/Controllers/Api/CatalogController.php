@@ -1139,6 +1139,7 @@ class CatalogController extends Controller
             $audio = $audioBySong->get($songId);
             $audioUrl = $audio?->file_url;
             $usesAudioProxy = (bool) ($audio?->premium_only ?? false)
+                || (int) ($song->is_hot ?? 0) === 1
                 || $audio?->source === 'nhaccuatui'
                 || ($song->external_source === 'nhaccuatui' && ($audio === null || blank($audio->source)));
             $audioEndpoint = route('api.v1.songs.audio', ['slug' => $song->slug ?: $song->getKey()]);
@@ -1640,6 +1641,7 @@ class CatalogController extends Controller
         $primaryArtist = $artists[0] ?? null;
         $audioUrl = $audio?->file_url;
         $usesAudioProxy = (bool) ($audio?->premium_only ?? false)
+            || (int) ($song->is_hot ?? 0) === 1
             || $audio?->source === 'nhaccuatui'
             || ($song->external_source === 'nhaccuatui' && ($audio === null || blank($audio->source)));
         $audioEndpoint = route('api.v1.songs.audio', ['slug' => $song->slug ?: $song->getKey()]);
@@ -2088,6 +2090,7 @@ class CatalogController extends Controller
 
         $audioUrl = $audio?->file_url;
         $usesAudioProxy = (bool) ($audio?->premium_only ?? false)
+            || (int) ($song->is_hot ?? 0) === 1
             || $audio?->source === 'nhaccuatui'
             || ($song->external_source === 'nhaccuatui' && ($audio === null || blank($audio->source)));
         $audioEndpoint = route('api.v1.songs.audio', ['slug' => $song->slug ?: $song->getKey()]);
