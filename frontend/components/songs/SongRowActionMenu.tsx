@@ -180,7 +180,7 @@ export function SongRowActionMenu({
 
     const quality = qualityForSong(song, tierId);
     const hasFallbackDownload = hasFallbackDownloadForSong(song, downloadUrl);
-    const requiresVip = tier.premium || Boolean(song.premium_only) || Boolean(quality?.premium_only) || Boolean(quality && isLosslessQuality(quality));
+    const requiresVip = tier.premium || Number(song.is_hot ?? 0) === 1 || Boolean(song.premium_only) || Boolean(quality?.premium_only) || Boolean(quality && isLosslessQuality(quality));
     if (requiresVip && !isPremium) {
       updateMenuOpen(false);
       setDownloadOpen(false);
@@ -288,7 +288,7 @@ export function SongRowActionMenu({
         const quality = qualityForSong(song, tier.id);
         const available = quality !== undefined
           && (Boolean(quality) || hasFallbackDownloadForSong(song, downloadUrl));
-        const requiresVip = tier.premium || Boolean(song.premium_only) || Boolean(quality?.premium_only) || Boolean(quality && isLosslessQuality(quality));
+        const requiresVip = tier.premium || Number(song.is_hot ?? 0) === 1 || Boolean(song.premium_only) || Boolean(quality?.premium_only) || Boolean(quality && isLosslessQuality(quality));
         const disabled = !available;
         const size = estimatedSize(song, tier, quality);
 

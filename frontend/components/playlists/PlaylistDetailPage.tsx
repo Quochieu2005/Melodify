@@ -382,7 +382,7 @@ export default function PlaylistDetailPage({ slug }: { slug: string }) {
   };
 
   const handleDownloadSelected = () => {
-    if (!isPremium && selectedSongs.some((song) => song.premium_only)) {
+    if (!isPremium && selectedSongs.some((song) => song.premium_only || Number(song.is_hot ?? 0) === 1)) {
       requestVipAccess();
       return;
     }
@@ -395,7 +395,7 @@ export default function PlaylistDetailPage({ slug }: { slug: string }) {
     const selectedTier = downloadTiers.find((item) => item.id === tier);
     const requiresVip = Boolean(selectedTier?.premium)
       || selectedQualities.some((quality) => quality?.premium_only)
-      || songs.some((song) => song.premium_only);
+      || songs.some((song) => song.premium_only || Number(song.is_hot ?? 0) === 1);
     if (requiresVip && !isPremium) {
       setIsDownloadOpen(false);
       requestVipAccess();
@@ -414,7 +414,7 @@ export default function PlaylistDetailPage({ slug }: { slug: string }) {
       if (!song) return;
 
       let url = getSongDownloadUrl(song, quality?.quality_id);
-      if (quality?.premium_only && accessToken) {
+      if ((quality?.premium_only || Number(song.is_hot ?? 0) === 1) && accessToken) {
         // A short-lived media ticket when we have one; the login token only as a fallback during the transition.
         const ticketUrl = attachMediaToken(url);
         if (ticketUrl) {
@@ -634,7 +634,7 @@ export default function PlaylistDetailPage({ slug }: { slug: string }) {
                     {downloadTiers.map((tier) => {
                       const qualities = songs.map((song) => qualityForSong(song, tier.id));
                       const unavailable = qualities.some((quality) => quality === undefined);
-                      const requiresVip = tier.premium || qualities.some((quality) => quality?.premium_only) || songs.some((song) => song.premium_only);
+                      const requiresVip = tier.premium || qualities.some((quality) => quality?.premium_only) || songs.some((song) => song.premium_only || Number(song.is_hot ?? 0) === 1);
                       const disabled = unavailable && !(requiresVip && !isPremium);
                       const size = estimatedSizeMb(songs, tier);
                       const label = `${tier.label}${size ? ` (~${size})` : ''}`;
