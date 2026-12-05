@@ -1099,21 +1099,6 @@ export function exchangeSocialLoginCode(
   }));
 }
 
-export function requestPhoneLoginOtp(phone: string) {
-  return apiFetch<{
-    message: string;
-    data: { phone: string; expires_at: string; resend_after_seconds: number };
-  }>('/v1/auth/phone/request-otp', jsonRequest({ phone }));
-}
-
-export function verifyPhoneLoginOtp(phone: string, code: string) {
-  return apiFetch<AuthResponse>(
-    '/v1/auth/phone/verify',
-    jsonRequest({ phone, code, remember: true, device_name: 'melodify-mobile' }),
-  );
-}
-
-/** Số giây được nghe thử, hoặc null nếu nghe được cả bài. Cùng quy tắc với website. */
 export function getPreviewLimit(song: Song, isPremium: boolean): number | null {
   return !isPremium && Number(song.is_hot ?? 0) === 1 ? song.preview_limit_seconds ?? 30 : null;
 }
