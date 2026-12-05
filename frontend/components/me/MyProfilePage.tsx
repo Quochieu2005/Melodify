@@ -9,7 +9,7 @@ import { PlayGlyph } from '@/components/icons/PlayGlyph';
 import { useLibrary } from '@/components/library/LibraryProvider';
 import CreatePlaylistDialog from '@/components/playlists/CreatePlaylistDialog';
 import { getMyUploads } from '@/lib/api';
-import { readRecentItems, subscribeRecentHistory } from '@/lib/recent-history';
+import { readRecentItems, subscribeRecentHistory, syncRecentFromServer } from '@/lib/recent-history';
 
 function ProfileAvatar({ name, avatarUrl, large = false }: { name: string; avatarUrl: string | null; large?: boolean }) {
   return <UserAvatar name={name} avatarUrl={avatarUrl} className={large ? 'size-[96px] text-4xl' : 'size-[72px] text-3xl'} fallbackClassName="bg-[#9a796d]" />;
@@ -79,6 +79,11 @@ export default function MyProfilePage() {
   const [uploadedCount, setUploadedCount] = useState<number | null>(null);
   const [uploadCountFailed, setUploadCountFailed] = useState(false);
   const recentCount = useSyncExternalStore(subscribeRecentHistory, () => readRecentItems().filter((item) => item.category === 'song').length, () => 0);
+
+  // The history lives on the server; without this the card counts the copy this browser saved earlier.
+  useEffect(() => {
+    if (authReady && user) void syncRecentFromServer().catch(() => undefined);
+  }, [authReady, user]);
 
   useEffect(() => {
     if (!authReady || !user) return;

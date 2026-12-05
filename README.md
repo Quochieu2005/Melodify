@@ -1,8 +1,18 @@
 # Melodify
 
-Melodify là hệ thống nghe nhạc trực tuyến dạng monorepo, gồm website, backend API và ứng dụng mobile dùng chung một backend.
+Melodify là hệ thống nghe nhạc trực tuyến dạng monorepo, gồm website, trang quản trị, backend API và ứng dụng mobile dùng chung một backend. Đây là đề tài môn Thực tập cơ sở (INT13147).
 
-## 1. Tổng quan kiến trúc
+## Chức năng chính
+
+- Khám phá theo chủ đề, album, nghệ sĩ; tìm kiếm.
+- Phát nhạc, lời chạy theo bài, hàng chờ; trên mobile có tải bài về nghe khi mất mạng.
+- Tài khoản: mật khẩu, Google, Facebook, mã gửi về điện thoại, mã QR.
+- Thư viện cá nhân: yêu thích, danh sách phát, nghe gần đây, theo dõi, chia sẻ.
+- Bảng xếp hạng bài hát và danh sách phát.
+- Trang quản trị: quản lý nội dung, duyệt bài tải lên, người dùng, phân quyền.
+- Gói VIP qua cổng thanh toán (chưa thử bằng tiền thật).
+
+## Tổng quan kiến trúc
 
 ```text
 Người dùng
@@ -19,17 +29,17 @@ Người dùng
 
 Frontend và mobile chỉ gọi API wrapper của Laravel. Không ứng dụng nào được kết nối trực tiếp tới MongoDB, Cloudinary hoặc Gmail.
 
-## 2. Các thành phần
+## Các thành phần
 
 | Thư mục | Công nghệ | Vai trò |
 |---|---|---|
 | `frontend/` | Next.js 16, React, TypeScript, Tailwind CSS | Website nghe nhạc |
-| `Backend/` | Laravel 13, PHP 8.3 | REST API, xác thực, dữ liệu, email và media |
-| `Mobile/` | Expo SDK 57, React Native, Expo Router | Ứng dụng Android/iOS |
+| `Backend/` | Laravel 13, PHP 8.3 | REST API, trang quản trị, xác thực, dữ liệu, email và media |
+| `Mobile/` | Expo SDK 58, React Native, Expo Router | Ứng dụng Android/iOS |
 
 Backend sử dụng MongoDB Atlas thông qua `mongodb/laravel-mongodb`. Hình ảnh và media được lưu trên Cloudinary; MongoDB chỉ chứa URL và metadata cần thiết.
 
-## 3. Cấu trúc repository
+## Cấu trúc repository
 
 ```text
 Melodify/
@@ -48,13 +58,12 @@ Melodify/
 │   ├── public/               # Document root của Laravel
 │   └── README.md             # Tài liệu backend chi tiết
 ├── Mobile/                   # Expo React Native app
-│   ├── app/                  # Expo Router screens
-│   ├── src/                  # API wrapper và mã nguồn mobile
+│   ├── src/                  # Route (src/app), component và API wrapper
 │   └── .env.example
 └── README.md                 # Tài liệu tổng quan này
 ```
 
-## 4. Yêu cầu môi trường
+## Yêu cầu môi trường
 
 - Git
 - Node.js 22 trở lên và npm
@@ -64,7 +73,7 @@ Melodify/
 - Tài khoản MongoDB Atlas
 - Tài khoản Cloudinary
 - Gmail App Password hoặc SMTP provider khác
-- Expo Go/Android Studio/Xcode nếu chạy mobile
+- Development build (khuyên dùng) hoặc Expo Go nếu chạy mobile
 
 Kiểm tra nhanh:
 
@@ -76,7 +85,7 @@ composer --version
 php -m | findstr mongodb
 ```
 
-## 5. Clone dự án
+## Clone dự án
 
 ```bash
 git clone <repository-url>
@@ -85,7 +94,7 @@ cd Melodify
 
 Không commit các file `.env`, password, API secret hoặc Gmail App Password. Các file môi trường đã được đưa vào `.gitignore`.
 
-## 6. Cài đặt Backend
+## Cài đặt Backend
 
 ```bash
 cd Backend
@@ -129,11 +138,19 @@ Chạy backend:
 php artisan serve --host=127.0.0.1 --port=8000
 ```
 
-Backend local: `http://127.0.0.1:8000`.
+Backend local: `http://127.0.0.1:8000`. Trang quản trị: `http://127.0.0.1:8000/admin`.
+
+Tạo tài khoản quản trị đầu tiên (lệnh sẽ hỏi mật khẩu, tối thiểu 8 ký tự):
+
+```bash
+php artisan admin:create --role=super_admin
+```
+
+Tìm kiếm mặc định dùng `SEARCH_DRIVER=regex`. Nếu muốn dùng Atlas Search, chạy `php artisan search:indexes` rồi đổi cấu hình.
 
 Chi tiết models, relationships, MongoDB, Cloudinary, email, routes và troubleshooting nằm trong [Backend/README.md](Backend/README.md).
 
-## 7. Cài đặt Frontend
+## Cài đặt Frontend
 
 ```bash
 cd frontend
@@ -163,7 +180,7 @@ npm run build
 npm run start
 ```
 
-## 8. Cài đặt Mobile
+## Cài đặt Mobile
 
 ```bash
 cd Mobile
@@ -180,13 +197,14 @@ EXPO_PUBLIC_API_URL=http://<LAN-IP-cua-may>:8000/api
 Khi chạy trên điện thoại thật, không dùng `localhost`; dùng IP LAN của máy đang chạy Laravel. Điện thoại và máy tính phải cùng mạng Wi-Fi.
 
 ```bash
-npx expo start
-npm run android
-npm run ios
+npm start          # development build
+npm run start:go   # xem nhanh bằng Expo Go
 npm run web
 ```
 
-## 9. Chạy toàn bộ hệ thống
+Expo Go không hỗ trợ đăng nhập Google/Facebook bằng SDK và cấu hình phát nhạc nền. Chi tiết xem [Mobile/README.md](Mobile/README.md).
+
+## Chạy toàn bộ hệ thống
 
 Mở ba terminal:
 
@@ -210,9 +228,20 @@ npx expo start
 
 Kiểm tra API tại `http://127.0.0.1:8000/api/health`.
 
-## 10. Swagger API documentation
+## Kiểm thử
 
-Swagger được bật local bằng:
+```bash
+cd Backend
+php artisan test
+
+cd ../frontend
+node --experimental-strip-types --test tests/unit/*.test.mjs
+npm run lint
+```
+
+## Swagger API documentation
+
+Khi `APP_ENV=local`, Swagger luôn mở. Ở môi trường khác, bật bằng:
 
 ```env
 API_DOCS_ENABLED=true
@@ -228,21 +257,11 @@ OpenAPI JSON nằm tại `/api/docs/openapi.json`.
 
 Swagger/OpenAPI nằm ngoài `public/` và được Laravel phục vụ qua route. Trong production, tài liệu bị tắt mặc định để không công khai danh sách API.
 
-## 11. Deploy Backend lên Render
+## Deploy Backend lên Render
 
 Tạo Web Service trỏ đến thư mục `Backend` hoặc cấu hình Root Directory là `Backend`.
 
-Build command:
-
-```bash
-composer install --no-dev --optimize-autoloader
-```
-
-Start command:
-
-```bash
-php artisan serve --host=0.0.0.0 --port $PORT
-```
+Chọn runtime **Docker**; [Backend/Dockerfile](Backend/Dockerfile) đã cài PHP 8.3, extension `mongodb` và Apache, cổng mặc định `10000`.
 
 Các biến bắt buộc trên Render:
 
@@ -266,7 +285,7 @@ Chỉ public thư mục `Backend/public`; không trỏ web server vào toàn b�
 
 Nếu cần xem tài liệu tạm thời, đặt `API_DOCS_ENABLED=true` trên Render, deploy lại, truy cập `/api/docs`, sau đó đổi lại `false` và deploy lần nữa.
 
-## 12. Deploy Frontend
+## Deploy Frontend
 
 Frontend có thể deploy trên Vercel hoặc nền tảng Node.js tương đương.
 
@@ -282,7 +301,7 @@ Start command: `npm run start`.
 
 Backend cần cấu hình CORS để cho phép domain frontend production.
 
-## 13. Deploy Mobile
+## Deploy Mobile
 
 Trước khi build bản test hoặc production, cập nhật:
 
@@ -298,7 +317,7 @@ npx expo run:android
 npx expo run:ios
 ```
 
-## 14. Luồng dữ liệu chính
+## Luồng dữ liệu chính
 
 1. Người dùng thao tác trên website hoặc mobile.
 2. API wrapper gửi request đến Laravel API.
@@ -307,7 +326,7 @@ npx expo run:ios
 5. Cloudinary lưu ảnh/media; backend trả URL cho client.
 6. Gmail SMTP gửi email xác thực, thông báo hoặc khôi phục tài khoản.
 
-## 15. Bảo mật
+## Bảo mật
 
 - Không đưa MongoDB URI, Cloudinary API Secret hoặc Gmail App Password vào frontend/mobile.
 - Không commit `.env` lên Git.
@@ -317,7 +336,7 @@ npx expo run:ios
 - Khi credential từng bị chia sẻ, hãy tạo credential mới và thu hồi credential cũ.
 - CORS production chỉ nên cho phép các domain thực tế của frontend/mobile.
 
-## 16. Troubleshooting nhanh
+## Troubleshooting nhanh
 
 ### MongoDB không kết nối
 
@@ -345,8 +364,9 @@ npx expo run:ios
 - Kiểm tra API key còn Active và có quyền upload.
 - Không đặt Cloudinary API Secret ở frontend/mobile.
 
-## 17. Tài liệu liên quan
+## Tài liệu liên quan
 
 - [Backend README](Backend/README.md): tài liệu đầy đủ về Laravel API, models, relationships, database, Cloudinary, email và deploy backend.
-- [Frontend README](frontend/README.md): ghi chú riêng của website nếu có.
-- [Mobile README](Mobile/README.md): ghi chú riêng của ứng dụng mobile nếu có.
+- [Frontend README](frontend/README.md): cài đặt và quy ước của website.
+- [Mobile README](Mobile/README.md): cài đặt, đăng nhập SDK và quy ước của ứng dụng mobile.
+- [Hướng dẫn Expo](Mobile/README_MOBILE_GUIDE.md): kết nối điện thoại và lỗi thường gặp.

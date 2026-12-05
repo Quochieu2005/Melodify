@@ -55,6 +55,15 @@ Expo CLI và Expo Go phải dùng cùng một tài khoản.
 npx expo start --go --clear --lan
 ```
 
+Nếu terminal hiện `Using development build`, nhấn `s` để chuyển sang Expo Go.
+
+Trên máy chạy Backend:
+
+```cmd
+cd Backend
+php artisan serve --host=0.0.0.0 --port=8000
+```
+
 Sau đó:
 
 1. Máy tính và điện thoại kết nối cùng Wi-Fi.
@@ -86,7 +95,7 @@ Mở địa chỉ được in trong terminal, ví dụ `http://localhost:8082`.
 Tạo file `Mobile/.env`:
 
 ```env
-EXPO_PUBLIC_API_URL=https://melodify-6kc9.onrender.com/api
+EXPO_PUBLIC_API_URL=https://<backend-service>.onrender.com/api
 ```
 
 Nếu Backend chạy local và dùng điện thoại thật, thay `localhost` bằng IPv4 máy tính:
