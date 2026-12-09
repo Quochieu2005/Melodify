@@ -175,7 +175,7 @@ php artisan admin:create --role=super_admin
 | `admin:create` | Tạo hoặc cập nhật tài khoản quản trị |
 | `mongodb:initialize` | Tạo collection và index |
 | `search:indexes` | Tạo index Atlas Search |
-| `payments:expire-sepay` | Hủy đơn VIP SePay chưa trả sau 10 phút (lịch chạy mỗi phút) |
+| `payments:expire-sepay` | Hủy đơn VIP SePay chưa trả sau 5 phút (lịch chạy mỗi phút) |
 | `catalog:normalize-sort-orders` | Chuẩn hóa thứ tự playlist và chủ đề |
 | `mail:test {email}` | Gửi email thử |
 

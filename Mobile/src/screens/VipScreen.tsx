@@ -1,8 +1,9 @@
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { openBrowserAsync, WebBrowserPresentationStyle } from 'expo-web-browser';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  AppState,
+  Linking,
   Modal,
   Pressable,
   StyleSheet,
@@ -66,6 +67,10 @@ function isSuccessfulPayment(status?: string | null) {
   return ['success', 'paid', 'completed'].includes((status ?? '').toLowerCase());
 }
 
+function formatCountdown(seconds: number) {
+  return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+}
+
 function paymentStatusLabel(status: string) {
   switch (status.toLowerCase()) {
     case 'success':
@@ -101,6 +106,14 @@ export function VipScreen() {
   const [paymentStatus, setPaymentStatus] = useState<VipPaymentStatus | null>(null);
   const [checkingPaymentCode, setCheckingPaymentCode] = useState('');
   const [checkoutError, setCheckoutError] = useState('');
+  const [now, setNow] = useState(() => Date.now());
+  const expiresAt = paymentStatus?.expires_at ? new Date(paymentStatus.expires_at).getTime() : null;
+
+  useEffect(() => {
+    if (expiresAt === null) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
 
   // Transactions state
   const [transactions, setTransactions] = useState<VipTransactionRecord[]>([]);
@@ -170,14 +183,30 @@ export function VipScreen() {
     }
   };
 
+  const pendingPaymentCodeRef = useRef('');
+  const checkPaymentRef = useRef(handleCheckPayment);
+  useEffect(() => {
+    checkPaymentRef.current = handleCheckPayment;
+  });
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      const code = pendingPaymentCodeRef.current;
+      if (state !== 'active' || !code) return;
+      pendingPaymentCodeRef.current = '';
+      void checkPaymentRef.current(code);
+    });
+    return () => subscription.remove();
+  }, []);
+
   const handleOpenPaymentPage = async (order: VipCheckoutOrder | null = orderResult) => {
     if (!order?.checkout_url) return;
     setCheckoutError('');
     try {
-      await openBrowserAsync(order.checkout_url, {
-        presentationStyle: WebBrowserPresentationStyle.AUTOMATIC,
-      });
-      await handleCheckPayment(order.payment_code);
+      // Safari thật (không phải cửa sổ nhúng) để nút tải mã QR của SePay hoạt động.
+      // Khi người dùng quay lại ứng dụng, effect bên dưới sẽ kiểm tra trạng thái thanh toán.
+      pendingPaymentCodeRef.current = order.payment_code;
+      await Linking.openURL(order.checkout_url);
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
       if (__DEV__) console.warn('Unable to open VIP checkout page', message);
@@ -510,6 +539,17 @@ export function VipScreen() {
                   ? paymentStatusLabel(paymentStatus.status)
                   : 'Hoàn tất thanh toán ở cổng của nhà cung cấp để kích hoạt VIP.'}
               </Text>
+              {expiresAt !== null && paymentStatus?.status === 'pending' ? (
+                <Text style={styles.modalSub}>
+                  {expiresAt > now
+                    ? 'Đơn còn hiệu lực ' + formatCountdown(Math.ceil((expiresAt - now) / 1000)) + '. Hết giờ mà chưa thanh toán thì đơn sẽ tự hủy.'
+                    : 'Đơn đã hết thời gian thanh toán và sẽ được hủy. Nếu đã chuyển tiền, bấm Kiểm tra thanh toán.'}
+                </Text>
+              ) : orderResult?.expires_in_seconds && !paymentStatus ? (
+                <Text style={styles.modalSub}>
+                  {'Đơn có hiệu lực ' + Math.round(orderResult.expires_in_seconds / 60) + ' phút kể từ khi mở cổng thanh toán.'}
+                </Text>
+              ) : null}
 
               <View style={styles.modalInfoBox}>
                 <View style={styles.modalRow}>

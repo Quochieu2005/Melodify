@@ -375,6 +375,7 @@ export type VipCheckoutOrder = {
   method: VipPaymentMethod;
   status: 'pending' | string;
   checkout_url: string;
+  expires_in_seconds?: number | null;
   plan: { id: string; name: string };
 };
 
@@ -387,6 +388,7 @@ export type VipPaymentStatus = {
   plan_name: string;
   paid_at: string | null;
   vip_expires_at: string | null;
+  expires_at?: string | null;
 };
 
 export type VipTransactionRecord = {

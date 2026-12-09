@@ -11,9 +11,12 @@ use Throwable;
 
 class ExpireSePayPayments extends Command
 {
+    /** How long a SePay order may stay unpaid once its payment page was opened. */
+    public const ORDER_MINUTES = 5;
+
     protected $signature = 'payments:expire-sepay';
 
-    protected $description = 'Cancel unpaid SePay VIP orders after 10 minutes';
+    protected $description = 'Cancel unpaid SePay VIP orders after 5 minutes';
 
     public function handle(VipPaymentGatewayService $gateways, VipPaymentSettlementService $settlements): int
     {
@@ -21,7 +24,7 @@ class ExpireSePayPayments extends Command
             ->where('method', 'sepay')
             ->where('status', 'pending')
             ->whereNotNull('gateway_checkout_at')
-            ->where('gateway_checkout_at', '<=', now()->subMinutes(10))
+            ->where('gateway_checkout_at', '<=', now()->subMinutes(self::ORDER_MINUTES))
             ->get();
 
         foreach ($payments as $payment) {

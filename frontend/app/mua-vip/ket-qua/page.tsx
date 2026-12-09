@@ -15,6 +15,10 @@ function isWaiting(status: string) {
   return status === "pending" || status === "processing";
 }
 
+function formatCountdown(seconds: number) {
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 function VipPaymentResultContent() {
   const searchParams = useSearchParams();
   const { openLogin, refreshUser } = useLoginModal();
@@ -23,6 +27,14 @@ function VipPaymentResultContent() {
   const [error, setError] = useState("");
   const [timedOut, setTimedOut] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const expiresAt = payment && isWaiting(payment.status) && payment.expires_at ? new Date(payment.expires_at).getTime() : null;
+
+  useEffect(() => {
+    if (expiresAt === null) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [expiresAt]);
 
   useEffect(() => {
     if (!paymentCode) return;
@@ -94,6 +106,13 @@ function VipPaymentResultContent() {
           </div>
         ) : null}
 
+        {expiresAt !== null ? (
+          <p className="mt-4 text-center text-sm font-semibold text-[#17232b]" role="timer">
+            {expiresAt > now
+              ? `Đơn còn hiệu lực ${formatCountdown(Math.ceil((expiresAt - now) / 1000))}. Hết giờ mà chưa thanh toán thì đơn sẽ tự hủy.`
+              : "Đơn đã hết thời gian thanh toán và sẽ được hủy. Nếu bạn đã chuyển tiền, bấm Kiểm tra lại."}
+          </p>
+        ) : null}
         {checking ? <p className="mt-4 text-center text-sm text-[#657681]">Đang đợi xác nhận bảo mật từ cổng thanh toán…</p> : null}
         {timedOut ? <p className="mt-4 text-center text-sm text-amber-800">Cổng thanh toán chưa gửi kết quả cuối cùng. Đơn vẫn đang chờ; bạn có thể kiểm tra lại hoặc xem lịch sử giao dịch.</p> : null}
         {error ? <p className="mt-4 text-center text-sm text-red-700" role="alert">{error}</p> : null}

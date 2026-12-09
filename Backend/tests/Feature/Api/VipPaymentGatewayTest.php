@@ -253,6 +253,21 @@ class VipPaymentGatewayTest extends TestCase
         $this->assertTrue($this->user->fresh()->hasPremiumAccess());
     }
 
+    public function test_sepay_status_reports_when_the_order_will_expire(): void
+    {
+        Http::fake(fn () => Http::response(['data' => []]));
+        $payment = $this->pendingPayment('sepay');
+
+        $this->withHeaders($this->headers)->getJson('/api/v1/vip/transactions/'.$payment->payment_code)
+            ->assertOk()->assertJsonPath('data.expires_at', null);
+
+        $payment->forceFill(['gateway_checkout_at' => now()->subMinutes(2)])->save();
+        $expiresAt = $this->withHeaders($this->headers)->getJson('/api/v1/vip/transactions/'.$payment->payment_code)
+            ->assertOk()->json('data.expires_at');
+
+        $this->assertEqualsWithDelta(3 * 60, now()->diffInSeconds(Carbon::parse($expiresAt)), 5);
+    }
+
     public function test_sepay_expiration_uses_the_provider_checkout_creation_time(): void
     {
         $this->assertTrue(app(VipPaymentGatewayService::class)->isConfigured('sepay'));
@@ -263,7 +278,7 @@ class VipPaymentGatewayTest extends TestCase
         $this->assertSame('pending', $payment->fresh()->status);
         Http::assertNothingSent();
 
-        $payment->forceFill(['gateway_checkout_at' => now()->subMinutes(11)])->save();
+        $payment->forceFill(['gateway_checkout_at' => now()->subMinutes(6)])->save();
         Http::fake(function (HttpRequest $request) {
             if (str_ends_with($request->url(), '/v1/order/cancel')) {
                 return Http::response(['success' => true]);

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Console\Commands\ExpireSePayPayments;
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Models\PaymentDetail;
@@ -199,6 +200,10 @@ class VipCheckoutController extends Controller
             'plan_name' => (string) ($payment->details->first()?->item_name ?? 'Gói VIP'),
             'paid_at' => $payment->paid_at?->toISOString(),
             'vip_expires_at' => $payment->subscription?->end_date?->toISOString(),
+            // Counted from the moment the buyer opened the SePay page; null until then and for other gateways.
+            'expires_at' => $payment->method === 'sepay' && $payment->status === 'pending' && $payment->gateway_checkout_at
+                ? $payment->gateway_checkout_at->copy()->addMinutes(ExpireSePayPayments::ORDER_MINUTES)->toISOString()
+                : null,
         ]]);
     }
 
@@ -291,6 +296,7 @@ class VipCheckoutController extends Controller
                 'method' => $validated['method'],
                 'status' => 'pending',
                 'checkout_url' => $checkout['checkout_url'],
+                'expires_in_seconds' => $validated['method'] === 'sepay' ? ExpireSePayPayments::ORDER_MINUTES * 60 : null,
                 'plan' => ['id' => (string) $plan->getKey(), 'name' => (string) $plan->name],
             ],
         ], 201);

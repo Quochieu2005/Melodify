@@ -540,7 +540,7 @@ export default function VipCheckoutPage() {
             </p>
             <p className="mt-1">
               Mã giao dịch: <strong>{order.payment_code}</strong> ·{" "}
-              {formatMoney(order.amount)}. Nếu trang thanh toán chưa tự mở, dùng nút bên dưới.
+              {formatMoney(order.amount)}. Nếu trang thanh toán chưa tự mở, dùng nút bên dưới.{order.expires_in_seconds ? ` Đơn có hiệu lực ${Math.round(order.expires_in_seconds / 60)} phút kể từ khi mở trang thanh toán.` : ""}
             </p>
             <a className="mt-3 inline-flex rounded-md bg-emerald-800 px-4 py-2 font-semibold text-white" href={order.checkout_url}>
               Mở trang thanh toán
