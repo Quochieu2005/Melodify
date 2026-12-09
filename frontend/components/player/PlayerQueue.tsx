@@ -21,6 +21,7 @@ function QueueTrack({ track, current, playing, onClick, onRemoveFromQueue, onSta
     download_url: track.downloadUrl ?? null,
     preview_url: null,
     premium_only: track.premiumOnly,
+    is_hot: track.isHot ? 1 : 0,
   };
 
   return <div className="song-row-menu-host group flex w-full items-center gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-[#383838] focus-within:bg-[#383838]">

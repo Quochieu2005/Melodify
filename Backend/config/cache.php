@@ -15,7 +15,16 @@ return [
     |
     */
 
-    'default' => env('CACHE_STORE', 'database'),
+    'default' => env('CACHE_STORE', 'mongodb'),
+
+    /*
+    | Where rate limit counters live. Every throttled request reads and writes its counter, so on the shared
+    | MongoDB store each request paid several Atlas round trips (about 50 ms each). The per-server file store is
+    | local and fast; with one server it behaves the same, with several the limit applies per server.
+    | Set CACHE_LIMITER_STORE=mongodb to count across servers.
+    */
+
+    'limiter' => env('CACHE_LIMITER_STORE', 'file'),
 
     /*
     |--------------------------------------------------------------------------
@@ -37,6 +46,16 @@ return [
         'array' => [
             'driver' => 'array',
             'serialize' => false,
+        ],
+
+        // Shared across servers (Atlas), so locks, OTPs and QR sessions work with more than one instance.
+        'mongodb' => [
+            'driver' => 'mongodb',
+            'connection' => 'mongodb',
+            'collection' => 'cache',
+            'lock_collection' => 'cache_locks',
+            'lock_lottery' => [2, 100],
+            'lock_timeout' => 86400,
         ],
 
         'database' => [

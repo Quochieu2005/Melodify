@@ -53,7 +53,7 @@ function adaptStyle(style: StyleRecord, palette: Palette, styleName = ''): Style
     if (property === 'color' || property === 'placeholderTextColor') {
       const token = textColors[color];
       if (token) next[property] = palette[token];
-      else if (color === '#FFFFFF' && !isDark && !['bannerTitle', 'artistName', 'avatarFallbackText'].includes(styleName)) next[property] = palette.text;
+      else if (color === '#FFFFFF' && !isDark && !['bannerTitle', 'artistName', 'avatarFallbackText', 'publisherText'].includes(styleName)) next[property] = palette.text;
     } else if (property.toLowerCase().includes('border') && property.toLowerCase().includes('color')) {
       if (['#F1F5F9', '#E2E8F0', '#DDE8E4', '#35403C', '#26342F', '#2A3732', '#364540'].includes(color)) {
         next[property] = palette.border;

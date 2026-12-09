@@ -11,7 +11,7 @@ import {
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { Alert, AppState } from 'react-native';
 
-import { getAudioSource, getSavedAuthUser, getSong, getVisitorId, recordSongView, type Lyric, type Song, type SongAudioQuality } from '@/lib/api';
+import { getAudioSource, getPreviewLimit, getSavedAuthUser, getSong, getVisitorId, recordSongView, type Lyric, type Song, type SongAudioQuality } from '@/lib/api';
 import { findActiveLyricIndex, parseLrcLyrics, type ParsedLyricLine } from '@/lib/lyrics';
 import { recordRecentSong } from '@/lib/recent-history';
 
@@ -63,6 +63,10 @@ export function MusicProvider({ children }: PropsWithChildren) {
 
   const repeatModeRef = useRef(repeatMode);
   const nextRef = useRef<() => void>(() => {});
+  // Each load takes a number; a load that finishes after a newer one started must not touch the player.
+  const loadSequence = useRef(0);
+  // Giây phải dừng khi chỉ được nghe thử; null là nghe cả bài.
+  const previewLimitRef = useRef<number | null>(null);
 
   useEffect(() => {
     repeatModeRef.current = repeatMode;
@@ -106,6 +110,8 @@ export function MusicProvider({ children }: PropsWithChildren) {
 
   const loadSong = useCallback(
     async (song: Song, nextQueue: Song[], index: number) => {
+      const sequence = ++loadSequence.current;
+      const isStale = () => sequence !== loadSequence.current;
       setError('');
       setTrack(song);
       setQueue(nextQueue);
@@ -115,12 +121,19 @@ export function MusicProvider({ children }: PropsWithChildren) {
         // Set the iOS audio session before awaiting storage or network work.
         await configureBackgroundAudio();
         const savedUser = await getSavedAuthUser();
+        if (isStale()) return;
         const isPremium = Number(savedUser?.is_premium ?? 0) === 1;
         const playableQualities = song.audio_qualities?.filter((quality) => quality.available !== false && Boolean(quality.audio_url)) ?? [];
         const defaultQuality = playableQualities.find((quality) => !quality.premium_only)
           ?? (isPremium ? playableQualities[0] : undefined);
         setSelectedQualityId(defaultQuality?.quality_id ?? null);
+        // Một số danh sách (nghe gần đây) không kèm cờ bài hot, nên hỏi lại máy chủ. Mất mạng thì phát bình thường.
+        const flags = song.is_hot === undefined && !isPremium
+          ? await getSong(song.slug || song.id).then((res) => res.data).catch(() => song)
+          : song;
         const source = await getAudioSource(song, defaultQuality?.quality_id);
+        if (isStale()) return;
+        previewLimitRef.current = getPreviewLimit(flags, isPremium);
         player.replace(source);
         player.setActiveForLockScreen(true, {
           title: song.title,
@@ -152,6 +165,7 @@ export function MusicProvider({ children }: PropsWithChildren) {
             .catch(() => undefined);
         }
       } catch (cause) {
+        if (isStale()) return;
         console.error('[Melodify audio] load/play failed:', cause);
         setError(cause instanceof Error ? cause.message : 'Bài hát chưa có luồng phát hoặc máy chủ không thể tải âm thanh.');
         player.pause();
@@ -294,7 +308,9 @@ export function MusicProvider({ children }: PropsWithChildren) {
 
   const seekTo = useCallback(
     (seconds: number) => {
-      void player.seekTo(Math.max(0, Math.min(seconds, status.duration || seconds)));
+      const limit = previewLimitRef.current;
+      const end = Math.min(status.duration || seconds, limit === null ? seconds : limit - 1);
+      void player.seekTo(Math.max(0, Math.min(seconds, end)));
     },
     [player, status.duration]
   );
@@ -314,6 +330,14 @@ export function MusicProvider({ children }: PropsWithChildren) {
   // Handle external playbackStatusUpdate event from native audio player
   useEffect(() => {
     const sub = player.addListener('playbackStatusUpdate', (audioStatus) => {
+      const limit = previewLimitRef.current;
+      if (limit !== null && audioStatus.playing && audioStatus.currentTime >= limit) {
+        // Dừng và tua về đầu, nên bấm phát lần nữa (kể cả ở màn hình khóa) sẽ nghe lại đoạn thử.
+        player.pause();
+        void player.seekTo(0);
+        Alert.alert('Nghe thử', `Bạn đã nghe hết ${limit} giây đầu. Mua gói VIP để nghe cả bài.`);
+        return;
+      }
       if (audioStatus.didJustFinish) {
         if (repeatModeRef.current === 'one') {
           void player.seekTo(0);

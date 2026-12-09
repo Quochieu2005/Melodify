@@ -1,115 +1,43 @@
-# Melodify Backend — Tài liệu đầy đủ
+# Melodify Backend
 
-Đây là tài liệu tổng quan và hướng dẫn chi tiết cho toàn bộ thư mục `Backend/` của Melodify. Backend là Laravel API, chịu trách nhiệm kết nối MongoDB Atlas, xử lý dữ liệu, gửi email và làm trung gian upload media lên Cloudinary.
+Backend Laravel của Melodify: REST API cho `frontend/` và `Mobile/`, trang quản trị, kết nối MongoDB Atlas, gửi email, lưu media lên Cloudinary và xử lý thanh toán gói VIP.
 
-## 1. Mục đích của backend
-
-Backend có các trách nhiệm chính:
-
-1. Cung cấp API cho `frontend/` và `Mobile/`.
-2. Kết nối MongoDB Atlas database `melodify`.
-3. Quản lý users, admins, artists, albums, songs, playlists và lịch sử nghe nhạc.
-4. Quản lý comments, likes, notifications và recommendations.
-5. Quản lý subscription, payment, transaction và payment detail.
-6. Upload hình ảnh/media lên Cloudinary bằng secret ở server.
-7. Gửi email thật bằng Gmail SMTP.
-8. Cung cấp Swagger UI để mô tả và test API.
-
-## 2. Công nghệ và phiên bản
+## 1. Công nghệ và phiên bản
 
 | Thành phần | Công nghệ |
 |---|---|
-| Framework | Laravel 13.17 |
-| PHP | PHP 8.3 Thread Safe x64 |
+| Framework | Laravel 13 |
+| PHP | PHP 8.3 |
 | Database | MongoDB Atlas |
-| Laravel MongoDB | `mongodb/laravel-mongodb` 5.11 |
+| Laravel MongoDB | `mongodb/laravel-mongodb` 5.x |
 | MongoDB driver | PHP extension `mongodb` + `mongodb/mongodb` |
 | Media storage | Cloudinary |
 | Mail | Gmail SMTP / Symfony Mailer |
 | API docs | Swagger UI + OpenAPI 3.0.3 |
 | Test | PHPUnit/Laravel Test |
 
-## 3. Cấu trúc đầy đủ
+## 2. Cấu trúc
 
 ```text
 Backend/
 ├── app/
-│   ├── Console/Commands/
-│   │   └── InitializeMongoDb.php
-│   ├── Http/Controllers/Api/
-│   │   └── MediaController.php
-│   ├── Mail/
-│   │   └── TestEmail.php
-│   ├── Models/
-│   │   ├── BaseModel.php
-│   │   ├── User.php
-│   │   ├── Admin.php
-│   │   ├── Artist.php
-│   │   ├── ArtistFollower.php
-│   │   ├── Genre.php
-│   │   ├── Album.php
-│   │   ├── Song.php
-│   │   ├── SongArtist.php
-│   │   ├── SongGenre.php
-│   │   ├── SongAudioFile.php
-│   │   ├── Lyric.php
-│   │   ├── Playlist.php
-│   │   ├── PlaylistSong.php
-│   │   ├── Favorite.php
-│   │   ├── ListeningHistory.php
-│   │   ├── Device.php
-│   │   ├── SongPlayEvent.php
-│   │   ├── Comment.php
-│   │   ├── CommentLike.php
-│   │   ├── Notification.php
-│   │   ├── SubscriptionPlan.php
-│   │   ├── Subscription.php
-│   │   ├── Payment.php
-│   │   ├── Transaction.php
-│   │   ├── PaymentDetail.php
-│   │   ├── Log.php
-│   │   ├── Report.php
-│   │   └── Recommendation.php
-│   └── Services/
-│       └── CloudinaryService.php
-├── bootstrap/app.php
+│   ├── Console/Commands/     # Lệnh artisan của dự án
+│   ├── Http/Controllers/
+│   │   ├── Api/              # API cho web và mobile
+│   │   └── AdminController/  # Trang quản trị
+│   ├── Http/Middleware/      # Xác thực, phân quyền
+│   ├── Mail/                 # Email OTP, tài khoản quản trị
+│   ├── Models/               # Model MongoDB
+│   └── Services/             # Cloudinary, token, thanh toán, tìm kiếm, nhập nhạc
 ├── config/
-│   ├── app.php, auth.php, cache.php, database.php
-│   ├── cloudinary.php, cors.php, filesystems.php
-│   ├── logging.php, mail.php, queue.php
-│   ├── services.php, session.php
-├── database/
-│   └── mongodb/
-│       ├── atlas-init.js
-│       └── README.md
-├── public/api-docs/
-│   ├── index.html
-│   └── openapi.json
-├── resources/
-│   ├── views/layouts/app.blade.php
-│   ├── views/components/
-│   │   ├── home/hero.blade.php
-│   │   ├── music/song-card.blade.php
-│   │   ├── player/music-player.blade.php
-│   │   └── shared/brand.blade.php
-│   ├── views/emails/test.blade.php
-│   └── README.md
-├── routes/
-│   ├── api.php
-│   ├── console.php
-│   └── web.php
-├── storage/
-├── tests/
-├── artisan
-├── composer.json
-├── composer.lock
-├── .env.example
-└── phpunit.xml
+├── database/mongodb/
+├── resources/                # Blade và tài liệu API
+├── routes/                   # api.php, web.php, console.php
+├── docker/, Dockerfile       # Đóng gói để triển khai
+└── tests/
 ```
 
-Các thư mục `vendor/`, `storage/framework/` và file `.env` là file runtime/dependency, không nên commit lên Git.
-
-## 4. Cài đặt từ đầu
+## 3. Cài đặt từ đầu
 
 ```bash
 cd Backend
@@ -125,19 +53,13 @@ Kiểm tra PHP extension:
 php -m | findstr mongodb
 ```
 
-Nếu chưa có package MongoDB:
+Package MongoDB Laravel cần cả PHP extension `mongodb`.
 
-```bash
-composer require mongodb/laravel-mongodb
-```
-
-Package MongoDB Laravel cần cả PHP extension `mongodb`. Chỉ cài package Composer là chưa đủ để query Atlas thật.
-
-## 5. Cấu hình environment
+## 4. Cấu hình environment
 
 Không ghi credentials thật vào README. Tạo `.env` từ `.env.example` rồi điền các nhóm cấu hình sau.
 
-### 5.1 Application
+### 4.1 Application
 
 ```env
 APP_NAME=Melodify
@@ -153,7 +75,7 @@ Sau khi thay đổi `.env`:
 php artisan config:clear
 ```
 
-### 5.2 MongoDB Atlas
+### 4.2 MongoDB Atlas
 
 ```env
 DB_CONNECTION=mongodb
@@ -178,7 +100,7 @@ Laravel đọc cấu hình tại [config/database.php](config/database.php). Con
 ],
 ```
 
-### 5.3 Cloudinary
+### 4.3 Cloudinary
 
 ```env
 CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -191,7 +113,7 @@ File cấu hình: [config/cloudinary.php](config/cloudinary.php).
 
 `CLOUDINARY_API_SECRET` chỉ được dùng ở backend để tạo chữ ký upload. Không đưa biến này vào Next.js hoặc Expo.
 
-### 5.4 CORS
+### 4.4 CORS
 
 ```env
 CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:8081
@@ -199,7 +121,7 @@ CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:8081
 
 CORS được định nghĩa trong [config/cors.php](config/cors.php), áp dụng cho `api/*` và cho phép frontend/mobile gọi API trong môi trường phát triển.
 
-### 5.5 Gmail SMTP
+### 4.5 Gmail SMTP
 
 ```env
 MAIL_MAILER=smtp
@@ -214,228 +136,62 @@ MAIL_FROM_NAME=Melodify
 
 Gmail phải bật 2-Step Verification và tạo App Password. Không sử dụng mật khẩu Gmail thông thường.
 
-## 6. Database MongoDB
+### 4.6 Dịch vụ khác
 
-### 6.1 Khởi tạo database
+Tên biến đầy đủ nằm trong `.env.example`: Google/Facebook (đăng nhập), Twilio (mã qua điện thoại), MoMo, VNPAY, ZaloPay, SePay (thanh toán), YouTube, iTunes, NhacCuaTui, LRCLIB (nguồn nhạc và lời), `SEARCH_DRIVER` (tìm kiếm).
 
-Chạy:
+## 5. Database
 
 ```bash
 php artisan mongodb:initialize
 ```
 
-Command này:
+Tạo 49 collection và index. Chi tiết: [database/mongodb/README.md](database/mongodb/README.md). MongoDB không ép khóa ngoại; quan hệ được xử lý trong model, ràng buộc không trùng dựa vào unique index.
 
-1. Ping MongoDB Atlas để kiểm tra kết nối.
-2. Chọn database từ `MONGODB_DATABASE`.
-3. Tạo đủ 28 collections nếu chưa tồn tại.
-4. Tạo unique indexes và indexes tìm kiếm chính.
-5. In ra tên database và tổng số collections.
-
-File command: [app/Console/Commands/InitializeMongoDb.php](app/Console/Commands/InitializeMongoDb.php).
-
-### 6.2 Danh sách 28 collections
-
-| Collection | Mục đích | Model |
-|---|---|---|
-| `admins` | Tài khoản quản trị | `Admin` |
-| `users` | Người nghe nhạc | `User` |
-| `artists` | Nghệ sĩ | `Artist` |
-| `artist_followers` | User theo dõi artist | `ArtistFollower` |
-| `genres` | Thể loại nhạc | `Genre` |
-| `albums` | Album | `Album` |
-| `songs` | Bài hát | `Song` |
-| `song_artists` | Artist credit của song | `SongArtist` |
-| `song_genres` | Genre của song | `SongGenre` |
-| `song_audio_files` | File audio theo chất lượng | `SongAudioFile` |
-| `lyrics` | Lời bài hát | `Lyric` |
-| `playlists` | Playlist của user/system | `Playlist` |
-| `playlist_songs` | Song trong playlist | `PlaylistSong` |
-| `favorites` | Song user yêu thích | `Favorite` |
-| `listening_history` | Lịch sử nghe | `ListeningHistory` |
-| `devices` | Thiết bị user | `Device` |
-| `song_play_events` | Sự kiện phát nhạc | `SongPlayEvent` |
-| `comments` | Bình luận song | `Comment` |
-| `comment_likes` | Like bình luận | `CommentLike` |
-| `notifications` | Thông báo user | `Notification` |
-| `subscription_plans` | Gói dịch vụ | `SubscriptionPlan` |
-| `subscriptions` | Subscription của user | `Subscription` |
-| `payments` | Payment | `Payment` |
-| `transactions` | Giao dịch gateway | `Transaction` |
-| `payment_details` | Chi tiết payment | `PaymentDetail` |
-| `logs` | Audit/system logs | `Log` |
-| `reports` | User report nội dung | `Report` |
-| `recommendations` | Gợi ý bài hát | `Recommendation` |
-
-### 6.3 Script mongosh
-
-Script tương đương để chạy bằng Mongo Shell:
+## 6. Chạy backend
 
 ```bash
-mongosh "mongodb+srv://USERNAME:PASSWORD@CLUSTER.mongodb.net/?retryWrites=true&w=majority" --file database/mongodb/atlas-init.js
+php artisan serve --host=127.0.0.1 --port=8000
 ```
 
-Khuyến nghị dùng `php artisan mongodb:initialize` vì command này đã được kiểm tra trực tiếp trong Laravel.
+Để điện thoại trong cùng mạng gọi được: `composer dev:mobile`.
 
-### 6.4 SQL gốc
+- API: `http://127.0.0.1:8000/api/v1`
+- Kiểm tra kết nối: `http://127.0.0.1:8000/api/health`
+- Quản trị: `http://127.0.0.1:8000/admin`
 
-File SQL dùng để thiết kế schema có 28 bảng quan hệ. File chỉ có `CREATE TABLE`, không có `INSERT`, nên không có dữ liệu mẫu để migrate.
-
-MongoDB không enforce foreign key như MySQL. Các reference như `user_id`, `song_id`, `artist_id` được giữ nguyên và quan hệ được xử lý trong model Laravel.
-
-## 7. Models và relationships
-
-### Base model
-
-[app/Models/BaseModel.php](app/Models/BaseModel.php) extends `MongoDB\\Laravel\\Eloquent\\Model`, đặt connection mặc định là `mongodb` và cho phép mass assignment để khớp schema hiện tại.
-
-### User và Admin
-
-- `User` dùng `MongoDB\\Laravel\\Auth\\User` để chuẩn bị cho authentication MongoDB.
-- User có `artist`, `artistFollowers`, `playlists`, `favorites`, `listeningHistory`, `devices`, `playEvents`, `comments`, `commentLikes`, `notifications`, `subscriptions`, `payments`, `reports`, `recommendations`.
-- `Admin` có songs/playlists được tạo, logs và reports được review.
-
-### Music
-
-- `Artist` belongsTo User, hasMany ArtistFollower, Album, SongArtist và Song được tạo bởi artist.
-- `Album` belongsTo Artist và hasMany Song.
-- `Song` belongsTo Album, createdByArtist, createdByAdmin; hasMany SongArtist, SongGenre, SongAudioFile, Lyric, PlaylistSong, Favorite, ListeningHistory, SongPlayEvent, Comment và Recommendation.
-- `SongArtist` belongsTo Song và Artist.
-- `SongGenre` belongsTo Song và Genre.
-- `SongAudioFile` belongsTo Song.
-- `Lyric` belongsTo Song.
-- `Genre` hasMany SongGenre.
-
-### Playlist và listening
-
-- `Playlist` belongsTo User, hasMany PlaylistSong, belongsTo Admin tạo system playlist.
-- `PlaylistSong` belongsTo Playlist, Song, User thêm vào và Admin thêm vào.
-- `Favorite` belongsTo User và Song.
-- `ListeningHistory` belongsTo User và Song.
-- `Device` belongsTo User và hasMany SongPlayEvent.
-- `SongPlayEvent` belongsTo User, Song và Device.
-
-### Social
-
-- `Comment` belongsTo User và Song.
-- `Comment` có self-relation `parent` và `replies` để hỗ trợ comment trả lời.
-- `Comment` hasMany CommentLike.
-- `CommentLike` belongsTo User và Comment.
-- `Notification` belongsTo User.
-
-### Subscription và payment
-
-- `SubscriptionPlan` hasMany Subscription và PaymentDetail.
-- `Subscription` belongsTo User và SubscriptionPlan, hasMany Payment.
-- `Payment` belongsTo User và Subscription, hasMany Transaction và PaymentDetail.
-- `Transaction` belongsTo Payment.
-- `PaymentDetail` belongsTo Payment và SubscriptionPlan.
-
-### System
-
-- `Log` belongsTo User và Admin.
-- `Report` belongsTo reporter User và Admin review.
-- `Recommendation` belongsTo User và Song.
-
-## 8. Giao diện Blade và components
-
-Toàn bộ giao diện Laravel nằm trong [resources](resources). Layout đặt trong `resources/views/layouts`, component giao diện đặt trong `resources/views/components`, còn page chỉ gọi layout và component.
-
-Luồng đọc giao diện:
-
-```text
-Route → View page → Layout → Feature component → Shared component
-```
-
-Khi thêm chức năng giao diện mới, tạo folder trong `resources/views/components/<feature-name>`, ví dụ `music`, `playlist`, `profile` hoặc `settings`. Không viết toàn bộ HTML trực tiếp trong `welcome.blade.php` hay một page lớn. Quy tắc chi tiết nằm trong [resources/README.md](resources/README.md).
-
-## 9. Cloudinary service
-
-[app/Services/CloudinaryService.php](app/Services/CloudinaryService.php) thực hiện signed image upload:
-
-1. Đọc cloud name, API key và API secret từ config.
-2. Tạo timestamp.
-3. Tạo SHA-1 signature cho folder và timestamp.
-4. Gửi multipart request đến Cloudinary Upload API.
-5. Trả về response gồm `public_id`, `secure_url`, width, height và format.
-
-Service đã được test upload thành công và xóa asset test sau đó.
-
-Hiện service đã sẵn sàng nhưng route upload public chưa đăng ký trong `routes/api.php`. Khi xây dựng chức năng tạo ảnh, thêm controller route rồi gọi service từ backend.
-
-## 10. Email
-
-### Mailable
-
-[app/Mail/TestEmail.php](app/Mail/TestEmail.php) tạo email test với subject `Melodify - Email test`.
-
-Template HTML nằm tại [resources/views/emails/test.blade.php](resources/views/emails/test.blade.php).
-
-### Lệnh test
-
-Lệnh nằm trong [routes/console.php](routes/console.php):
+Tạo quản trị viên:
 
 ```bash
-php artisan mail:test recipient@example.com
+php artisan admin:create --role=super_admin
 ```
 
-Email được gửi đồng bộ qua SMTP Gmail. Khi có nhiều email production, nên chuyển sang queue và worker để không làm chậm request API.
+`super_admin` quản lý được tài khoản quản trị khác; `admin` chỉ làm được trong phạm vi quyền được cấp (`config/admin-permissions.php`).
 
-## 11. Routes hiện tại
+## 7. Lệnh artisan của dự án
 
-### API route
+| Lệnh | Việc làm |
+|---|---|
+| `admin:create` | Tạo hoặc cập nhật tài khoản quản trị |
+| `mongodb:initialize` | Tạo collection và index |
+| `search:indexes` | Tạo index Atlas Search |
+| `payments:expire-sepay` | Hủy đơn VIP SePay chưa trả sau 5 phút (lịch chạy mỗi phút) |
+| `catalog:normalize-sort-orders` | Chuẩn hóa thứ tự playlist và chủ đề |
+| `mail:test {email}` | Gửi email thử |
 
-File [routes/api.php](routes/api.php):
+Lịch chạy tự động cần `php artisan schedule:work` hoặc cron gọi `schedule:run`.
 
-```text
-GET /api/health
-GET /api/docs
-GET /api/docs/openapi.json
-```
+## 8. Swagger API Docs
 
-Response mẫu:
+Tài liệu API nằm ngoài `public/`. Khi `APP_ENV=local` luôn mở; môi trường khác chỉ mở khi `API_DOCS_ENABLED=true`.
 
-```json
-{
-  "status": "ok",
-  "service": "melodify-api",
-  "database": "connected",
-  "timestamp": "2026-09-19T00:00:00.000000Z"
-}
-```
-
-Route sẽ trả `database: disconnected` nếu Laravel chưa kết nối được Atlas, nhưng API vẫn trả response để dễ kiểm tra.
-
-### Web routes
-
-File [routes/web.php](routes/web.php):
-
-```text
-GET /
-```
-
-Swagger được phục vụ qua API route và chỉ hoạt động khi `API_DOCS_ENABLED=true`.
-
-### Console routes
-
-File [routes/console.php](routes/console.php):
-
-```text
-inspire
-mail:test {email}
-```
-
-## 12. Swagger API Docs
-
-Swagger/OpenAPI documentation is disabled by default for production deployments. The files are stored outside `public/` and are only served by Laravel when `API_DOCS_ENABLED=true`.
-
-For local development:
+Local:
 
 ```env
 API_DOCS_ENABLED=true
 ```
 
-For Render/production:
+Production:
 
 ```env
 APP_ENV=production
@@ -443,7 +199,7 @@ APP_DEBUG=false
 API_DOCS_ENABLED=false
 ```
 
-When disabled, both `/api/docs` and `/api/docs/openapi.json` return `404`. Configure Render so Laravel serves `Backend/public`, never the project root.
+Khi tắt, `/api/docs` và `/api/docs/openapi.json` trả `404`.
 
 Chạy server:
 
@@ -469,60 +225,29 @@ python scripts/sync_openapi.py
 
 Script lấy route trực tiếp từ `php artisan route:list --path=api/v1 --json`, giữ lại mô tả thủ công hiện có, bổ sung operation còn thiếu, path parameter và chính sách xác thực vào `resources/api-docs/openapi.json`.
 
-## 13. File cấu hình Laravel
+## 9. Thanh toán VIP
 
-| File | Vai trò |
-|---|---|
-| `config/app.php` | Tên app, locale, timezone, key |
-| `config/auth.php` | Guard/provider authentication |
-| `config/cache.php` | Cache store |
-| `config/database.php` | MongoDB và các connection khác |
-| `config/cloudinary.php` | Cloudinary credentials/folder |
-| `config/cors.php` | Origin được phép gọi API |
-| `config/filesystems.php` | Filesystem Laravel |
-| `config/logging.php` | Log channel |
-| `config/mail.php` | SMTP và các mailer |
-| `config/queue.php` | Queue connection |
-| `config/services.php` | Third-party services |
-| `config/session.php` | Session driver |
+Hỗ trợ MoMo, VNPAY, ZaloPay và SePay; phương thức chưa cấu hình trả `enabled: false`. Chưa được thử bằng tiền thật.
 
-## 14. Chạy backend
+- Frontend lấy phương thức khả dụng từ `GET /api/v1/vip/payment-methods`, tạo đơn qua `POST /api/v1/vip/checkout` và chuyển người dùng tới `checkout_url` do Backend trả về.
+- Backend chỉ kích hoạt VIP sau IPN có chữ ký hợp lệ, đúng mã đơn và đúng số tiền. URL Return chỉ đưa người dùng về trang kết quả; không dùng tham số trình duyệt để xác nhận đã trả tiền.
+- MoMo cần `MOMO_PARTNER_CODE`, `MOMO_ACCESS_KEY`, `MOMO_SECRET_KEY`, `MOMO_API_URL`, `MOMO_REDIRECT_URL` và `MOMO_IPN_URL`.
+- VNPAY cần `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_PAYMENT_URL`, `VNPAY_RETURN_URL` và `VNPAY_IPN_URL`. Đăng ký URL IPN với VNPAY trong cấu hình merchant; đặt `PAYMENT_RETURN_URL` thành trang kết quả frontend.
+- Dùng credentials/endpoint sandbox để kiểm thử; trước khi production, thay bằng endpoint/credentials live và dùng callback HTTPS công khai. Không commit merchant secrets; chỉ thêm vào biến môi trường của Backend.
+- VNPAY là luồng checkout ngân hàng/thẻ/QR qua merchant gateway, không phải tích hợp API trực tiếp từng ngân hàng. Các phương thức chưa được cấu hình sẽ trả `enabled: false` và không cho checkout.
+
+## 10. Kiểm thử
 
 ```bash
-cd Backend
-php artisan serve
-```
-
-Các command quan trọng:
-
-```bash
-php artisan route:list
-php artisan optimize:clear
-php artisan config:clear
-php artisan mongodb:initialize
-php artisan mail:test email@example.com
 php artisan test
+vendor/bin/pint
 ```
 
-## 15. Test và kiểm tra lỗi
+## 11. Triển khai
 
-Kiểm tra syntax PHP của một file:
+Dùng [Dockerfile](Dockerfile) (PHP 8.3, Apache, extension `mongodb`, cổng `10000`). Production đặt `APP_ENV=production`, `APP_DEBUG=false`, `API_DOCS_ENABLED=false` và chỉ phục vụ thư mục `public/`.
 
-```bash
-php -l app/Models/Song.php
-```
-
-Kiểm tra MongoDB extension:
-
-```bash
-php -m | findstr mongodb
-```
-
-Kiểm tra API:
-
-```bash
-curl http://127.0.0.1:8000/api/health
-```
+## 12. Lỗi thường gặp
 
 Nếu response database là `disconnected`:
 
@@ -546,33 +271,7 @@ Nếu Gmail không gửi được:
 3. Chạy `php artisan config:clear`.
 4. Kiểm tra firewall/network cho SMTP.
 
-## 16. Những phần chưa triển khai
-
-Backend hiện mới hoàn thiện nền tảng và model layer. Các phần sau chưa có nghiệp vụ:
-
-- Auth controller, register/login/logout và token issuing.
-- Middleware auth và phân quyền admin/artist/listener.
-- CRUD controllers cho 28 resource.
-- Upload image controller route public.
-- Upload audio và streaming protection.
-- Search/filter/pagination API.
-- Đối soát/gia hạn subscription tự động và hoàn tiền.
-- Subscription renewal/cancellation.
-- Notification delivery.
-- Recommendation generation.
-- Request validation classes và API Resources.
-- Automated feature tests cho các resource.
-
-### Checkout VIP qua MoMo và VNPAY
-
-- Frontend lấy phương thức khả dụng từ `GET /api/v1/vip/payment-methods`, tạo đơn qua `POST /api/v1/vip/checkout` và chuyển người dùng tới `checkout_url` do Backend trả về.
-- Backend chỉ kích hoạt VIP sau IPN có chữ ký hợp lệ, đúng mã đơn và đúng số tiền. URL Return chỉ đưa người dùng về trang kết quả; không dùng tham số trình duyệt để xác nhận đã trả tiền.
-- MoMo cần `MOMO_PARTNER_CODE`, `MOMO_ACCESS_KEY`, `MOMO_SECRET_KEY`, `MOMO_API_URL`, `MOMO_REDIRECT_URL` và `MOMO_IPN_URL`.
-- VNPAY cần `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, `VNPAY_PAYMENT_URL`, `VNPAY_RETURN_URL` và `VNPAY_IPN_URL`. Đăng ký URL IPN với VNPAY trong cấu hình merchant; đặt `PAYMENT_RETURN_URL` thành trang kết quả frontend.
-- Dùng credentials/endpoint sandbox để kiểm thử; trước khi production, thay bằng endpoint/credentials live và dùng callback HTTPS công khai. Không commit merchant secrets; chỉ thêm vào biến môi trường của Backend.
-- VNPAY là luồng checkout ngân hàng/thẻ/QR qua merchant gateway, không phải tích hợp API trực tiếp từng ngân hàng. Các phương thức chưa được cấu hình sẽ trả `enabled: false` và không cho checkout.
-
-## 17. Bảo mật bắt buộc
+## 13. Bảo mật bắt buộc
 
 - Không commit `.env`.
 - Không đưa MongoDB URI, MongoDB password, Cloudinary API Secret hoặc Gmail App Password vào frontend/mobile.

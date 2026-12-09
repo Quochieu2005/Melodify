@@ -2,16 +2,18 @@
 
 namespace App\Providers;
 
-use App\Models\User;
 use App\Models\AdminNotification;
+use App\Models\Playlist;
+use App\Models\Topic;
+use App\Models\User;
 use App\Services\AdminNotificationService;
 use App\Services\CatalogGroupService;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
+use Illuminate\Support\ServiceProvider;
 use Throwable;
 
 class AppServiceProvider extends ServiceProvider
@@ -53,8 +55,8 @@ class AppServiceProvider extends ServiceProvider
             try {
                 $groups = app(CatalogGroupService::class);
                 $view->with([
-                    'sidebarTopicCustomTypes' => $groups->customTypeNames(\App\Models\Topic::class),
-                    'sidebarPlaylistCustomTypes' => $groups->customTypeNames(\App\Models\Playlist::class),
+                    'sidebarTopicCustomTypes' => $groups->customTypeNames(Topic::class),
+                    'sidebarPlaylistCustomTypes' => $groups->customTypeNames(Playlist::class),
                 ]);
             } catch (Throwable) {
                 // Sidebar vẫn hiển thị được nếu kho dữ liệu tạm thời không kết nối.
@@ -73,18 +75,12 @@ class AppServiceProvider extends ServiceProvider
 
             try {
                 $adminId = (string) $admin->getKey();
-                // Notification definitions are snapshots, not request data.
-                // Avoid rebuilding them on every page navigation while still
-                // refreshing often enough for the admin header.
-                Cache::remember(
-                    "admin-notifications-sync:{$adminId}",
-                    now()->addSeconds(30),
-                    function () use ($admin): bool {
-                        app(AdminNotificationService::class)->syncFor($admin);
-
-                        return true;
-                    },
-                );
+                // Notification definitions are snapshots, not request data. Rebuild them at most every 30 seconds,
+                // after the response has been sent, so the page never waits for the counting queries. The throttle is
+                // per server (file cache): an Atlas round trip just to read it would be paid on every page view.
+                if (Cache::store('file')->add("admin-notifications-sync:{$adminId}", true, 30)) {
+                    defer(fn () => app(AdminNotificationService::class)->syncFor($admin));
+                }
                 $header = Cache::store('file')->remember(
                     AdminNotificationService::headerCacheKey($adminId),
                     now()->addSeconds(10),

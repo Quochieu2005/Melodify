@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Console\Commands\ExpireSePayPayments;
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Models\PaymentDetail;
@@ -179,20 +180,8 @@ class VipCheckoutController extends Controller
             try {
                 if (Cache::add('vip:sepay:query:'.(string) $payment->getKey(), true, 8)) {
                     $providerOrder = $gateways->querySePayOrder($payment);
-                    $transactions = $providerOrder['transactions'] ?? [];
-                    $approved = collect(is_array($transactions) ? $transactions : [])->first(fn ($transaction) => is_array($transaction)
-                        && ($transaction['transaction_status'] ?? '') === 'APPROVED'
-                        && strtoupper((string) ($transaction['transaction_currency'] ?? '')) === 'VND'
-                        && (int) round((float) ($transaction['transaction_amount'] ?? -1)) === (int) round((float) $payment->amount)
-                        && filled($transaction['id'] ?? $transaction['transaction_id'] ?? null));
-
-                    if (is_array($providerOrder)
-                        && hash_equals((string) $payment->payment_code, (string) ($providerOrder['order_invoice_number'] ?? ''))
-                        && ($providerOrder['order_status'] ?? '') === 'CAPTURED'
-                        && strtoupper((string) ($providerOrder['order_currency'] ?? '')) === 'VND'
-                        && (int) round((float) ($providerOrder['order_amount'] ?? -1)) === (int) round((float) $payment->amount)
-                        && is_array($approved)) {
-                        $settlements->markPaid($payment, (string) ($approved['transaction_id'] ?? $approved['id']), $providerOrder);
+                    if ($paid = $gateways->approvedSePayTransaction($payment, $providerOrder)) {
+                        $settlements->markPaid($payment, $paid['transaction_id'], $providerOrder);
                     }
                 }
             } catch (Throwable $exception) {
@@ -211,6 +200,10 @@ class VipCheckoutController extends Controller
             'plan_name' => (string) ($payment->details->first()?->item_name ?? 'Gói VIP'),
             'paid_at' => $payment->paid_at?->toISOString(),
             'vip_expires_at' => $payment->subscription?->end_date?->toISOString(),
+            // Counted from the moment the buyer opened the SePay page; null until then and for other gateways.
+            'expires_at' => $payment->method === 'sepay' && $payment->status === 'pending' && $payment->gateway_checkout_at
+                ? $payment->gateway_checkout_at->copy()->addMinutes(ExpireSePayPayments::ORDER_MINUTES)->toISOString()
+                : null,
         ]]);
     }
 
@@ -236,6 +229,15 @@ class VipCheckoutController extends Controller
         $amount = (int) round((float) $plan->price);
         if ($amount <= 0) {
             return response()->json(['message' => 'Gói VIP này chưa có giá thanh toán hợp lệ.'], 422);
+        }
+
+        // A double click sends the request twice and would create two orders for one purchase.
+        $guard = 'vip-checkout:'.$request->user()->getKey().':'.$plan->getKey().':'.$validated['method'];
+        if (! Cache::add($guard, true, 5)) {
+            return response()->json([
+                'message' => 'Đơn thanh toán đang được tạo. Vui lòng đợi vài giây rồi thử lại.',
+                'code' => 'payment_checkout_in_progress',
+            ], 429);
         }
 
         do {
@@ -272,6 +274,10 @@ class VipCheckoutController extends Controller
             ])->save();
         } catch (Throwable $exception) {
             report($exception);
+            // No checkout exists for this order, so it must not stay "pending" in the buyer's history, and a retry
+            // should not be refused.
+            $payment->forceFill(['status' => 'failed'])->save();
+            Cache::forget($guard);
 
             return response()->json([
                 'message' => 'Không tạo được phiên thanh toán. Vui lòng thử lại sau ít phút.',
@@ -290,6 +296,7 @@ class VipCheckoutController extends Controller
                 'method' => $validated['method'],
                 'status' => 'pending',
                 'checkout_url' => $checkout['checkout_url'],
+                'expires_in_seconds' => $validated['method'] === 'sepay' ? ExpireSePayPayments::ORDER_MINUTES * 60 : null,
                 'plan' => ['id' => (string) $plan->getKey(), 'name' => (string) $plan->name],
             ],
         ], 201);

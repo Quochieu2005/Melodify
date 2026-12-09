@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -43,11 +44,9 @@ import {
   requestPasswordReset,
   resetPassword,
   registerWithPassword,
-  requestPhoneLoginOtp,
   searchCatalog,
   saveAuthSession,
   verifyPasswordResetOtp,
-  verifyPhoneLoginOtp,
   type Artist,
   type Genre,
   type SearchKind,
@@ -57,6 +56,8 @@ import {
 import {
   getRecentEntities,
   getRecentSongs,
+  removeRecentItems,
+  syncRecentFromServer,
   type RecentEntity,
   type RecentSong,
 } from "@/lib/recent-history";
@@ -72,6 +73,9 @@ const searchTypes: { id: SearchKind; title: string }[] = [
   { id: "album", title: "Album" },
   { id: "playlist", title: "Playlist" },
 ];
+
+// Address of the Melodify website, where the terms and the privacy policy are published.
+const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL?.trim().replace(/\/+$/, "");
 
 export function SearchScreen() {
   const styles = useAdaptiveStyles(baseStyles);
@@ -397,8 +401,9 @@ export function RecentScreen() {
   const [songs, setSongs] = useState<RecentSong[] | null>(null);
   const [entities, setEntities] = useState<RecentEntity[] | null>(null);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    "song" | "playlist" | "album" | "artist" | "radio"
+    "song" | "playlist" | "album" | "artist"
   >("song");
   const reload = async () => {
     try {
@@ -417,7 +422,10 @@ export function RecentScreen() {
   };
   useEffect(() => {
     let active = true;
-    void Promise.all([getRecentSongs(), getRecentEntities()])
+    // The history is kept on the server: bring this device's copy up to date first, then show it.
+    void syncRecentFromServer()
+      .catch(() => undefined)
+      .then(() => Promise.all([getRecentSongs(), getRecentEntities()]))
       .then(([recentSongs, recentEntities]) => {
         if (!active) return;
         setSongs(recentSongs);
@@ -474,12 +482,31 @@ export function RecentScreen() {
       ].map((item) => [item.id, item]),
     ).values(),
   );
+  // Only what was recorded itself can be removed; albums and artists derived from songs go with those songs.
+  const removable = activeTab === "song"
+    ? (songs ?? []).map((song) => ({ id: song.id, name: song.title }))
+    : (entities ?? []).filter((item) => item.kind === activeTab).map((item) => ({ id: item.id, name: item.name }));
+
+  const remove = (ids: string[], message: string) => {
+    Alert.alert("Xóa khỏi lịch sử?", message, [
+      { text: "Hủy", style: "cancel" },
+      {
+        text: "Xóa",
+        style: "destructive",
+        onPress: () => {
+          void removeRecentItems(activeTab, ids)
+            .then(reload)
+            .catch(() => Alert.alert("Không thể xóa", "Vui lòng thử lại khi có mạng."));
+        },
+      },
+    ]);
+  };
+
   const recentTabs = [
     { id: "song", label: "Bài hát" },
     { id: "playlist", label: "Playlist" },
     { id: "album", label: "Album" },
     { id: "artist", label: "Nghệ sĩ" },
-    { id: "radio", label: "Radio" },
   ] as const;
   return (
     <AppShell>
@@ -524,6 +551,28 @@ export function RecentScreen() {
           <View style={{ flex: 1 }} />
           <AppIcon name="menu" color={theme.textMuted} size={21} />
         </Pressable>
+        {removable.length ? (
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 18, paddingVertical: 8 }}>
+            {editing ? (
+              <Pressable accessibilityRole="button" onPress={() => remove(removable.map((item) => item.id), "Toàn bộ mục trong tab này sẽ bị xóa.")}>
+                <Text style={{ color: "#F87171", fontWeight: "700" }}>Xóa tất cả</Text>
+              </Pressable>
+            ) : null}
+            <Pressable accessibilityRole="button" onPress={() => setEditing((value) => !value)}>
+              <Text style={{ color: theme.primary, fontWeight: "700" }}>{editing ? "Xong" : "Chỉnh sửa"}</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {editing
+          ? removable.map((item) => (
+              <View key={item.id} style={styles.entityRow}>
+                <Text numberOfLines={1} style={styles.entityName}>{item.name}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Xóa ${item.name}`} hitSlop={12} onPress={() => remove([item.id], item.name)}>
+                  <AppIcon name="trash" color={theme.textMuted} size={18} />
+                </Pressable>
+              </View>
+            ))
+          : null}
         {songs === null || entities === null || error ? (
           <StateMessage
             loading={(songs === null || entities === null) && !error}
@@ -531,7 +580,7 @@ export function RecentScreen() {
             onRetry={() => void reload()}
           />
         ) : null}
-        {activeTab === "song" && songs?.length
+        {!editing && activeTab === "song" && songs?.length
           ? songs.map((song) => (
               <SongRow
                 key={song.id}
@@ -540,7 +589,7 @@ export function RecentScreen() {
               />
             ))
           : null}
-        {activeTab === "album"
+        {!editing && activeTab === "album"
           ? recentAlbums.map((album) => (
               <Pressable
                 key={album.id}
@@ -553,7 +602,7 @@ export function RecentScreen() {
               </Pressable>
             ))
           : null}
-        {activeTab === "artist"
+        {!editing && activeTab === "artist"
           ? recentArtists.map((artist) => (
               <Pressable
                 key={artist.id}
@@ -582,7 +631,7 @@ export function RecentScreen() {
         !recentArtists.length ? (
           <StateMessage empty="Nghệ sĩ đã xem hoặc nghe gần đây sẽ xuất hiện tại đây." />
         ) : null}
-        {activeTab === "playlist" &&
+        {!editing && activeTab === "playlist" &&
         entities?.filter((item) => item.kind === "playlist").length
           ? entities
               .filter((item) => item.kind === "playlist")
@@ -606,9 +655,6 @@ export function RecentScreen() {
         entities &&
         !entities.some((item) => item.kind === "playlist") ? (
           <StateMessage empty="Playlist đã xem sẽ xuất hiện tại đây." />
-        ) : null}
-        {activeTab === "radio" ? (
-          <StateMessage empty="Ứng dụng hiện chưa có API Radio/lịch sử Radio." />
         ) : null}
       </ScrollPage>
     </AppShell>
@@ -869,63 +915,8 @@ export function LoginScreen() {
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const mode = useThemeMode();
-  const otpInput = useRef<TextInputInstance | null>(null);
-  const [phone, setPhone] = useState("");
-  const [otp, setOtp] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
-  const [phoneMode, setPhoneMode] = useState(false);
-  const [otpSent, setOtpSent] = useState(false);
-  const [consent, setConsent] = useState(true);
-  const finishLogin = async (
-    auth: Awaited<ReturnType<typeof verifyPhoneLoginOtp>>,
-  ) => {
-    await saveAuthSession(auth);
-    router.replace("/me" as never);
-  };
-
-  const sendOtp = async () => {
-    if (!phone.trim()) {
-      setError("Nhập số điện thoại để nhận mã xác thực.");
-      return;
-    }
-    setLoading(true);
-    setError("");
-    setSuccess("");
-    try {
-      const result = await requestPhoneLoginOtp(phone.trim());
-      setPhone(result.data.phone);
-      setOtpSent(true);
-      setSuccess(result.message);
-    } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "Không thể gửi mã xác thực.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const verifyOtp = async () => {
-    if (!phone.trim() || !otp.trim()) {
-      setError("Nhập số điện thoại và mã xác thực.");
-      return;
-    }
-    setLoading(true);
-    setError("");
-    setSuccess("");
-    try {
-      await finishLogin(await verifyPhoneLoginOtp(phone.trim(), otp.trim()));
-    } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "Mã xác thực không hợp lệ.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  // Not pre-ticked: consent to the terms and personal data processing has to be an explicit choice.
+  const [consent, setConsent] = useState(false);
   const closeLogin = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/me" as never);
@@ -1001,25 +992,6 @@ export function LoginScreen() {
                 Bạn sẽ được xác thực an toàn qua Google hoặc Facebook rồi tự
                 động quay lại Melodify.
               </Text>
-              <Pressable
-                onPress={() => {
-                  setPhoneMode(true);
-                  setError("");
-                  setSuccess("");
-                }}
-                style={[
-                  styles.loginOption,
-                  {
-                    backgroundColor: theme.backgroundCard,
-                    borderColor: theme.border,
-                  },
-                ]}
-              >
-                <AppIcon name="phone" color={theme.text} size={22} />
-                <Text style={[styles.loginOptionText, { color: theme.text }]}>
-                  Sử dụng số điện thoại
-                </Text>
-              </Pressable>
             </View>
 
             <Pressable
@@ -1042,8 +1014,29 @@ export function LoginScreen() {
               <Text
                 style={[styles.consentText, { color: theme.textSecondary }]}
               >
-                Tôi đã đọc, hiểu và đồng ý với các điều khoản, chính sách bảo
-                mật và xử lý dữ liệu cá nhân của Melodify.
+                Tôi đã đọc, hiểu và đồng ý với{" "}
+                {WEB_URL ? (
+                  <>
+                    <Text
+                      accessibilityRole="link"
+                      style={{ color: theme.primary }}
+                      onPress={() => void Linking.openURL(`${WEB_URL}/dieu-khoan-su-dung`)}
+                    >
+                      Điều khoản sử dụng
+                    </Text>
+                    {" "}và{" "}
+                    <Text
+                      accessibilityRole="link"
+                      style={{ color: theme.primary }}
+                      onPress={() => void Linking.openURL(`${WEB_URL}/chinh-sach-bao-mat`)}
+                    >
+                      Chính sách bảo mật
+                    </Text>
+                  </>
+                ) : (
+                  "các điều khoản và chính sách bảo mật"
+                )}{" "}
+                và việc xử lý dữ liệu cá nhân của Melodify.
               </Text>
             </Pressable>
 
@@ -1059,120 +1052,22 @@ export function LoginScreen() {
                 },
               ]}
             >
-              {phoneMode ? (
-                <View style={styles.loginForm}>
-                  <Text style={[styles.loginFormTitle, { color: theme.text }]}>
-                    Đăng nhập bằng số điện thoại
-                  </Text>
-                  <TextInput
-                    autoComplete="tel"
-                    keyboardType="phone-pad"
-                    returnKeyType={otpSent ? "next" : "done"}
-                    value={phone}
-                    onChangeText={setPhone}
-                    onSubmitEditing={() =>
-                      otpSent ? otpInput.current?.focus() : void sendOtp()
-                    }
-                    placeholder="Số điện thoại, ví dụ 0901234567"
-                    placeholderTextColor={theme.textMuted}
-                    style={[
-                      styles.loginField,
-                      {
-                        color: theme.text,
-                        backgroundColor: theme.backgroundElement,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                  />
-                  {otpSent ? (
-                    <TextInput
-                      ref={otpInput}
-                      autoComplete="one-time-code"
-                      keyboardType="number-pad"
-                      returnKeyType="go"
-                      value={otp}
-                      onChangeText={setOtp}
-                      onSubmitEditing={() => void verifyOtp()}
-                      placeholder="Mã xác thực"
-                      placeholderTextColor={theme.textMuted}
-                      style={[
-                        styles.loginField,
-                        {
-                          color: theme.text,
-                          backgroundColor: theme.backgroundElement,
-                          borderColor: theme.border,
-                        },
-                      ]}
-                    />
-                  ) : null}
-                  {error ? (
-                    <Text style={styles.loginError}>{error}</Text>
-                  ) : null}
-                  {success ? (
-                    <Text style={styles.loginSuccess}>{success}</Text>
-                  ) : null}
-                  <PrimaryButton
-                    disabled={loading || !consent}
-                    label={
-                      loading
-                        ? "Đang xử lý…"
-                        : otpSent
-                          ? "Xác nhận mã"
-                          : "Gửi mã xác thực"
-                    }
-                    onPress={() => void (otpSent ? verifyOtp() : sendOtp())}
-                  />
-                  {otpSent ? (
-                    <Pressable
-                      disabled={loading}
-                      onPress={() => void sendOtp()}
-                    >
-                      <Text
-                        style={[
-                          styles.loginSecondaryAction,
-                          { color: theme.primary },
-                        ]}
-                      >
-                        Gửi lại mã
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    onPress={() => {
-                      setPhoneMode(false);
-                      setOtpSent(false);
-                      setError("");
-                      setSuccess("");
-                    }}
-                  >
-                    <Text
-                      style={[
-                        styles.loginSecondaryAction,
-                        { color: theme.textSecondary },
-                      ]}
-                    >
-                      Quay lại các cách đăng nhập
-                    </Text>
-                  </Pressable>
-                </View>
-              ) : (
-                <Pressable
-                  disabled={!consent}
-                  onPress={() => router.push("/password-login" as never)}
-                  style={[
-                    styles.passwordEntry,
-                    !consent && styles.disabledEntry,
-                  ]}
+              <Pressable
+                disabled={!consent}
+                onPress={() => router.push("/password-login" as never)}
+                style={[
+                  styles.passwordEntry,
+                  !consent && styles.disabledEntry,
+                ]}
+              >
+                <Text
+                  style={[styles.passwordEntryText, { color: theme.text }]}
                 >
-                  <Text
-                    style={[styles.passwordEntryText, { color: theme.text }]}
-                  >
-                    {consent
-                      ? "Đăng nhập với mật khẩu"
-                      : "Đồng ý điều khoản để tiếp tục"}
-                  </Text>
-                </Pressable>
-              )}
+                  {consent
+                    ? "Đăng nhập với mật khẩu"
+                    : "Đồng ý điều khoản để tiếp tục"}
+                </Text>
+              </Pressable>
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -1340,7 +1235,7 @@ export function PasswordLoginScreen() {
     try {
       await saveAuthSession(
         registering
-          ? await registerWithPassword(name, identifier, password, confirmation)
+          ? await registerWithPassword(name.trim(), identifier.trim(), password, confirmation)
           : await loginWithPassword(identifier.trim(), password),
       );
       router.replace("/me" as never);
@@ -1520,17 +1415,17 @@ export function ForgotPasswordScreen() {
     try {
       if (step === 'email') {
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw new Error('Nhập email hợp lệ.');
-        const result = await requestPasswordReset(email);
+        const result = await requestPasswordReset(email.trim());
         setStep('otp');
         setSuccess(result.message);
       } else if (step === 'otp') {
         if (!/^\d{6}$/.test(code.trim())) throw new Error('Mã OTP gồm 6 chữ số.');
-        const result = await verifyPasswordResetOtp(email, code.trim());
+        const result = await verifyPasswordResetOtp(email.trim(), code.trim());
         setResetToken(result.reset_token);
         setStep('password');
       } else {
         if (password.length < 8 || password !== confirmation) throw new Error('Mật khẩu cần ít nhất 8 ký tự và nhập lại phải khớp.');
-        const result = await resetPassword(email, resetToken, password, confirmation);
+        const result = await resetPassword(email.trim(), resetToken, password, confirmation);
         setSuccess(result.message);
         setCompleted(true);
       }
@@ -2095,8 +1990,6 @@ const baseStyles = StyleSheet.create({
     paddingTop: 15,
     paddingBottom: 10,
   },
-  loginForm: { gap: 11 },
-  loginFormTitle: { fontSize: 16, fontWeight: "900", marginBottom: 2 },
   loginField: {
     minHeight: 48,
     paddingHorizontal: 14,
@@ -2125,12 +2018,6 @@ const baseStyles = StyleSheet.create({
   },
   loginError: { color: "#EF4444", fontSize: 12, lineHeight: 17 },
   loginSuccess: { color: "#16A34A", fontSize: 12, lineHeight: 17 },
-  loginSecondaryAction: {
-    textAlign: "center",
-    fontSize: 12,
-    fontWeight: "800",
-    paddingVertical: 7,
-  },
   passwordEntry: {
     minHeight: 54,
     alignItems: "center",

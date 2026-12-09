@@ -7,17 +7,24 @@ use App\Models\Album;
 use App\Models\Artist;
 use App\Models\Song;
 use App\Services\MediaAssetService;
+use App\Support\OptionList;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
 
 class AlbumController extends CrudResourceController
 {
     protected string $model = Album::class;
+
     protected string $resource = 'albums';
+
     protected string $title = 'album';
+
     protected string $viewDirectory = 'Admin.albums';
+
     protected array $columns = ['cover_url' => 'Ảnh bìa', 'title' => 'Tên album', 'artist.name' => 'Nghệ sĩ', 'release_date' => 'Ngày phát hành', 'status' => 'Trạng thái'];
+
     protected array $searchable = ['title', 'slug'];
+
     protected array $indexWith = ['artist'];
 
     public function create(): View
@@ -34,17 +41,19 @@ class AlbumController extends CrudResourceController
     public function edit(string $id): View
     {
         $item = Album::query()->findOrFail($id);
+        $selectedArtistIds = $this->selectedArtists($item);
+        $selectedSongIds = Song::query()
+            ->where('album_id', (string) $item->getKey())
+            ->orderBy('title')
+            ->pluck((new Song)->getKeyName())
+            ->map(fn ($id): string => (string) $id)
+            ->all();
 
         return view('Admin.albums.edit', $this->viewData([
             'item' => $item,
-            ...$this->formOptions(),
-            'selectedArtistIds' => $this->selectedArtists($item),
-            'selectedSongIds' => Song::query()
-                ->where('album_id', (string) $item->getKey())
-                ->orderBy('title')
-                ->pluck((new Song())->getKeyName())
-                ->map(fn ($id): string => (string) $id)
-                ->all(),
+            ...$this->formOptions($selectedArtistIds, $selectedSongIds),
+            'selectedArtistIds' => $selectedArtistIds,
+            'selectedSongIds' => $selectedSongIds,
             'mediaAssets' => app(MediaAssetService::class)->latest(),
         ]));
     }
@@ -58,7 +67,7 @@ class AlbumController extends CrudResourceController
             'album' => $album,
             'artists' => $artistIds === []
                 ? collect()
-                : Artist::query()->whereIn((new Artist())->getKeyName(), $artistIds)->orderBy('name')->get(),
+                : Artist::query()->whereIn((new Artist)->getKeyName(), $artistIds)->orderBy('name')->get(),
             'songs' => Song::query()
                 ->where('album_id', (string) $album->getKey())
                 ->orderBy('title')
@@ -87,11 +96,18 @@ class AlbumController extends CrudResourceController
     }
 
     /** @return array{artists: mixed, songs: mixed} */
-    private function formOptions(): array
+    private function formOptions(array $selectedArtistIds = [], array $selectedSongIds = []): array
     {
+        $limit = OptionList::limit();
+
         return [
-            'artists' => Artist::query()->orderBy('name')->limit(500)->get(),
-            'songs' => Song::query()->whereIn('status', ['draft', 'published'])->orderBy('title')->limit(500)->get(),
+            'artists' => OptionList::withSelected(Artist::query()->orderBy('name')->limit($limit)->get(), Artist::class, $selectedArtistIds, 'name'),
+            'songs' => OptionList::withSelected(
+                Song::query()->whereIn('status', ['draft', 'published'])->orderBy('title')->limit($limit)->get(),
+                Song::class,
+                $selectedSongIds,
+                'title',
+            ),
         ];
     }
 
@@ -135,7 +151,7 @@ class AlbumController extends CrudResourceController
     {
         $albumId = (string) $album->getKey();
         $songIds = array_values(array_unique(array_map('strval', $songIds)));
-        $keyName = (new Song())->getKeyName();
+        $keyName = (new Song)->getKeyName();
         $currentSongIds = Song::query()->where('album_id', $albumId)->pluck($keyName)->map(fn ($id): string => (string) $id)->all();
         $removedIds = array_values(array_diff($currentSongIds, $songIds));
 
@@ -143,8 +159,8 @@ class AlbumController extends CrudResourceController
             Song::query()->whereIn($keyName, $removedIds)->update(['album_id' => null]);
         }
 
-        foreach ($songIds as $songId) {
-            Song::query()->whereKey($songId)->update(['album_id' => $albumId]);
+        if ($songIds !== []) {
+            Song::query()->whereIn($keyName, $songIds)->update(['album_id' => $albumId]);
         }
     }
 }

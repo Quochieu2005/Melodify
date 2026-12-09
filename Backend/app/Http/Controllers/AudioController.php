@@ -13,6 +13,9 @@ use Throwable;
 
 class AudioController extends Controller
 {
+    /** Listeners without VIP get this much of a hot song; 2s over the player's 30s so the player stops first. */
+    private const PREVIEW_SECONDS = 32;
+
     public function stream(string $slug, Request $request, NhacCuaTuiClient $nhaccuatui)
     {
         $song = Song::query()->where('slug', $slug)->first();
@@ -42,6 +45,8 @@ class AudioController extends Controller
         $audio = $this->refreshAudio($song, $nhaccuatui, $audio, force: $needsQualityRefresh);
 
         $download = $request->boolean('download');
+        $previewOnly = $this->previewOnly($song, $request);
+        abort_if($previewOnly && $download, 403, 'Tải bài hát này cần tài khoản VIP.');
         $option = null;
         if ($qualityId !== '') {
             $option = collect($audio?->stream_options ?? [])->first(fn (array $item): bool => (string) ($item['qualityId'] ?? $item['quality_id'] ?? '') === $qualityId
@@ -58,6 +63,23 @@ class AudioController extends Controller
         $downloadFilename = $download
             ? $this->downloadFilename((string) $song->title, $option ?? $this->defaultDownloadOption($audio?->stream_options ?? []), $url)
             : null;
+
+        if ($previewOnly) {
+            $seconds = (int) ($audio?->duration_seconds ?: $song->duration_seconds);
+            $trimmed = $this->cloudinaryPreviewUrl($url);
+            if ($trimmed !== null) {
+                // Cloudinary already cut the file, so all of it may be sent.
+                return $this->preview($trimmed, $request, $nhaccuatui, self::PREVIEW_SECONDS);
+            }
+
+            return $this->preview($url, $request, $nhaccuatui, $seconds, function () use ($song, $nhaccuatui, $audio, $option, $request): ?string {
+                $fresh = $this->refreshAudio($song, $nhaccuatui, $audio, force: true);
+
+                return $option
+                    ? $this->findQualityUrl($fresh?->stream_options ?? [], (string) ($option['qualityId'] ?? $option['quality_id'] ?? ''), false, $request)
+                    : $fresh?->file_url;
+            });
+        }
 
         if (($audio?->source ?? null) !== 'nhaccuatui') {
             if ($download) {
@@ -86,7 +108,7 @@ class AudioController extends Controller
     public function streamExternal(string $externalId, Request $request, NhacCuaTuiClient $nhaccuatui)
     {
         $key = 'external-audio:'.hash('sha256', $externalId);
-        $track = Cache::remember($key, now()->addMinutes(5), fn () => $nhaccuatui->getSong($externalId, includeCountry: false));
+        $track = Cache::store('file')->remember($key, now()->addMinutes(5), fn () => $nhaccuatui->getSong($externalId, includeCountry: false));
         $qualityId = trim((string) $request->query('quality_id', ''));
         abort_if(strlen($qualityId) > 100, 404);
         $download = $request->boolean('download');
@@ -101,6 +123,15 @@ class AudioController extends Controller
             ? $this->qualityUrl($option, $download)
             : ($download ? $this->trackDownloadUrl($track) : ($track['streamUrl'] ?? null));
         abort_if(blank($url), 404, 'NhacCuaTui không cung cấp bản audio đầy đủ cho bài hát này.');
+
+        // The same hot song must not be reachable in full through its provider id.
+        $hotSong = $this->hotSongFor($externalId);
+        if ($hotSong && $this->previewOnly($hotSong, $request)) {
+            abort_if($download, 403, 'Tải bài hát này cần tài khoản VIP.');
+            $seconds = (int) (($track['trackTimeMillis'] ?? 0) / 1000) ?: (int) $hotSong->duration_seconds;
+
+            return $this->preview($url, $request, $nhaccuatui, $seconds);
+        }
         $downloadFilename = $download
             ? $this->downloadFilename(
                 (string) ($track['trackName'] ?? 'Bài hát'),
@@ -110,16 +141,126 @@ class AudioController extends Controller
             : null;
 
         return $this->proxy($url, $request, $nhaccuatui, function () use ($key, $externalId, $nhaccuatui, $qualityId, $download, $request): ?string {
-            Cache::forget($key);
+            Cache::store('file')->forget($key);
             $track = $nhaccuatui->getSong($externalId, includeCountry: false);
             if (filled($track['streamUrl'] ?? null) || ! empty($track['streamOptions'])) {
-                Cache::put($key, $track, now()->addMinutes(5));
+                Cache::store('file')->put($key, $track, now()->addMinutes(5));
             }
 
             return $qualityId !== ''
                 ? $this->findQualityUrl($track['streamOptions'] ?? [], $qualityId, $download, $request)
                 : ($download ? $this->trackDownloadUrl($track) : ($track['streamUrl'] ?? null));
         }, $download, $downloadFilename);
+    }
+
+    private function previewOnly(Song $song, Request $request): bool
+    {
+        return (int) ($song->is_hot ?? 0) === 1
+            && ! $request->user('admin')
+            && ! ($request->user()?->hasPremiumAccess() ?? false);
+    }
+
+    private function hotSongFor(string $externalId): ?Song
+    {
+        $songIds = SongAudioFile::query()->where('external_id', $externalId)->pluck('song_id')->all();
+
+        return Song::query()->where('is_hot', 1)->where('external_id', $externalId)->first()
+            ?? ($songIds === [] ? null : Song::query()->where('is_hot', 1)->whereIn((new Song)->getKeyName(), $songIds)->first());
+    }
+
+    private function cloudinaryPreviewUrl(string $url): ?string
+    {
+        if (parse_url($url, PHP_URL_HOST) !== 'res.cloudinary.com' || ! str_contains($url, '/video/upload/')) {
+            return null;
+        }
+
+        $url = str_replace('/video/upload/', '/video/upload/du_'.self::PREVIEW_SECONDS.'/', strtok($url, '?'));
+
+        return preg_replace('/\.[a-z0-9]+$/i', '', $url).'.mp3';
+    }
+
+    /**
+     * Send only the opening of a file, and answer Range requests as if that opening were the whole file.
+     * The cut is proportional to the duration, which is accurate for constant-bitrate MP3.
+     */
+    private function preview(string $url, Request $request, NhacCuaTuiClient $nhaccuatui, int $seconds, ?callable $refresh = null)
+    {
+        try {
+            $probe = $nhaccuatui->stream($url, 'bytes=0-9');
+            if (in_array($probe->status(), [401, 403, 404, 410], true) && $refresh && filled($fresh = $refresh())) {
+                $url = $fresh;
+                $probe = $nhaccuatui->stream($url, 'bytes=0-9');
+            }
+            abort_if($probe->failed(), 502, 'Không thể tải audio.');
+
+            $total = preg_match('#/(\d+)$#', (string) $probe->header('Content-Range'), $match)
+                ? (int) $match[1]
+                : (int) $probe->header('Content-Length');
+            $head = $probe->toPsrResponse()->getBody()->read(10);
+            $probe->toPsrResponse()->getBody()->close();
+            abort_if($total <= 0, 502, 'Không thể tải audio.');
+
+            // Cover art sits in the ID3 tag before the sound, so it does not count towards the preview.
+            $tag = strlen($head) === 10 && str_starts_with($head, 'ID3')
+                ? 10 + (ord($head[6]) << 21) + (ord($head[7]) << 14) + (ord($head[8]) << 7) + ord($head[9])
+                : 0;
+            $sound = $seconds > 0
+                ? (int) ceil(max(0, $total - $tag) * min(1, self::PREVIEW_SECONDS / $seconds))
+                : self::PREVIEW_SECONDS * 16000;
+            $limit = min($total, $tag + $sound);
+
+            $start = 0;
+            $end = $limit - 1;
+            $partial = preg_match('/^bytes=(\d*)-(\d*)$/', (string) $request->header('Range'), $range) === 1
+                && ($range[1] !== '' || $range[2] !== '');
+            if ($partial) {
+                if ($range[1] === '') {
+                    $start = max(0, $limit - (int) $range[2]);
+                } else {
+                    $start = (int) $range[1];
+                    $end = $range[2] === '' ? $end : min($end, (int) $range[2]);
+                }
+            }
+            if ($start > $end) {
+                return response('', 416, ['Content-Range' => 'bytes */'.$limit]);
+            }
+
+            $remote = $nhaccuatui->stream($url, 'bytes='.$start.'-'.$end);
+        } catch (ConnectionException $exception) {
+            report($exception);
+            abort(502, 'Nguồn âm thanh chưa phản hồi. Vui lòng thử lại.');
+        }
+        abort_if($remote->failed(), 502, 'Không thể tải audio.');
+
+        $headers = [
+            'Content-Type' => $remote->header('Content-Type') ?: 'audio/mpeg',
+            'Content-Length' => (string) ($end - $start + 1),
+            'Accept-Ranges' => 'bytes',
+            'Cache-Control' => 'no-store, no-cache, must-revalidate',
+            'X-Accel-Buffering' => 'no',
+        ];
+        if ($partial) {
+            $headers['Content-Range'] = 'bytes '.$start.'-'.$end.'/'.$limit;
+        }
+        // A source that ignores Range answers 200 from the first byte.
+        $skip = $remote->status() === 206 ? 0 : $start;
+
+        return response()->stream(function () use ($remote, $skip, $start, $end): void {
+            $body = $remote->toPsrResponse()->getBody();
+            try {
+                for ($left = $skip; $left > 0 && ! $body->eof(); $left -= strlen($body->read(min($left, 1024 * 64)))) {
+                }
+                for ($left = $end - $start + 1; $left > 0 && ! $body->eof() && ! connection_aborted(); $left -= strlen($chunk)) {
+                    echo $chunk = $body->read(min($left, 1024 * 64));
+                    if (function_exists('ob_flush')) {
+                        @ob_flush();
+                    }
+                    flush();
+                }
+            } finally {
+                $body->close();
+            }
+        }, $partial ? 206 : 200, $headers);
     }
 
     private function authorizeQuality(array $option, Request $request): void

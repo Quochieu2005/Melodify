@@ -44,6 +44,11 @@ class AuthController extends Controller
             : $redirect->with('success', 'Đăng nhập thành công.');
     }
 
+    public function visitLogout(): RedirectResponse
+    {
+        return redirect()->route(Auth::guard('admin')->check() ? 'admin.dashboard' : 'admin.login');
+    }
+
     public function destroy(Request $request, AdminAuditLogService $auditLogs): RedirectResponse
     {
         $admin = Auth::guard('admin')->user();

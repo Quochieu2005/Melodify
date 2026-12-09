@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePlayerControls } from '@/components/player';
 import { PlayGlyph } from '@/components/icons/PlayGlyph';
 import { AUTH_TOKEN_STORAGE_KEY, ApiError, deleteUserPlaylist, getPlaylist, getSongDownloadUrl, getVisitorId, recordPlaylistShare, togglePlaylistFavorite, updateUserPlaylist, type Playlist, type Song, type SongArtistCredit, type SongAudioQuality } from '@/lib/api';
+import { attachMediaToken } from '@/lib/mediaToken';
 import { ArtistLink, ArtistNames } from '@/components/artists';
 import { SongRowActionMenu } from '@/components/songs/SongRowActionMenu';
 import { AddSongsToPlaylistDialog } from '@/components/playlists/AddSongsToPlaylistDialog';
@@ -15,7 +16,7 @@ import { AddSongsToOwnedPlaylistDialog } from '@/components/playlists/AddSongsTo
 import { EditUserPlaylistDialog } from '@/components/playlists/EditUserPlaylistDialog';
 import { useLibrary } from '@/components/library/LibraryProvider';
 import { useLoginModal } from '@/components/auth/LoginModalProvider';
-import { recentSongItem, recordRecentItem, songPath } from '@/lib/recent-history';
+import { recentPlaylistItem, recentSongItem, recordRecentItem, songPath } from '@/lib/recent-history';
 import { downloadSongFiles, setSongFavorites } from '@/lib/song-actions';
 
 import styles from '@/components/albums/AlbumDetailPage.module.css';
@@ -254,6 +255,8 @@ export default function PlaylistDetailPage({ slug }: { slug: string }) {
       .then((response) => {
         if (!cancelled) {
           setRequest({ slug, ownerId, retryCount, playlist: response.data, visibleCount: 30, isLoading: false, error: '', errorStatus: null });
+          // A private playlist opens from the library, not from /playlist, so only shared ones go to the history.
+          if (response.data.visibility !== 'private') recordRecentItem(recentPlaylistItem(response.data));
           setSelectedIds([]);
           setIsFavorite(response.data.is_favorite ?? false);
           setFavoriteCount(response.data.favorite_count ?? 0);
@@ -379,7 +382,7 @@ export default function PlaylistDetailPage({ slug }: { slug: string }) {
   };
 
   const handleDownloadSelected = () => {
-    if (!isPremium && selectedSongs.some((song) => song.premium_only)) {
+    if (!isPremium && selectedSongs.some((song) => song.premium_only || Number(song.is_hot ?? 0) === 1)) {
       requestVipAccess();
       return;
     }
@@ -392,7 +395,7 @@ export default function PlaylistDetailPage({ slug }: { slug: string }) {
     const selectedTier = downloadTiers.find((item) => item.id === tier);
     const requiresVip = Boolean(selectedTier?.premium)
       || selectedQualities.some((quality) => quality?.premium_only)
-      || songs.some((song) => song.premium_only);
+      || songs.some((song) => song.premium_only || Number(song.is_hot ?? 0) === 1);
     if (requiresVip && !isPremium) {
       setIsDownloadOpen(false);
       requestVipAccess();
@@ -411,10 +414,16 @@ export default function PlaylistDetailPage({ slug }: { slug: string }) {
       if (!song) return;
 
       let url = getSongDownloadUrl(song, quality?.quality_id);
-      if (quality?.premium_only && accessToken) {
-        const downloadUrl = new URL(url, window.location.origin);
-        downloadUrl.searchParams.set('access_token', accessToken);
-        url = downloadUrl.toString();
+      if ((quality?.premium_only || Number(song.is_hot ?? 0) === 1) && accessToken) {
+        // A short-lived media ticket when we have one; the login token only as a fallback during the transition.
+        const ticketUrl = attachMediaToken(url);
+        if (ticketUrl) {
+          url = ticketUrl;
+        } else {
+          const downloadUrl = new URL(url, window.location.origin);
+          downloadUrl.searchParams.set('access_token', accessToken);
+          url = downloadUrl.toString();
+        }
       }
 
       const anchor = document.createElement('a');
@@ -625,7 +634,7 @@ export default function PlaylistDetailPage({ slug }: { slug: string }) {
                     {downloadTiers.map((tier) => {
                       const qualities = songs.map((song) => qualityForSong(song, tier.id));
                       const unavailable = qualities.some((quality) => quality === undefined);
-                      const requiresVip = tier.premium || qualities.some((quality) => quality?.premium_only) || songs.some((song) => song.premium_only);
+                      const requiresVip = tier.premium || qualities.some((quality) => quality?.premium_only) || songs.some((song) => song.premium_only || Number(song.is_hot ?? 0) === 1);
                       const disabled = unavailable && !(requiresVip && !isPremium);
                       const size = estimatedSizeMb(songs, tier);
                       const label = `${tier.label}${size ? ` (~${size})` : ''}`;

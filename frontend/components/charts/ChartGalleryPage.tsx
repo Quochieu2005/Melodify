@@ -27,10 +27,10 @@ export default function ChartGalleryPage() {
       <div className="mx-auto w-full max-w-[1582px]">
         <div className="flex items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.22em] text-cyan-300/75">Melodify charts</p>
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-cyan-300/75">Melodify</p>
             <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Bảng Xếp Hạng</h1>
           </div>
-          <span className="hidden text-sm text-white/45 sm:block">Cập nhật theo lượt nghe hôm nay</span>
+          <span className="hidden text-sm text-white/45 sm:block">Xếp theo dữ liệu trong kho nhạc Melodify</span>
         </div>
 
         {request.loading ? (

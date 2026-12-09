@@ -36,6 +36,29 @@ export const API_URL = (
   defaultApiUrl
 ).replace(/\/+$/, '');
 
+let apiWarmUp: Promise<void> | null = null;
+
+/**
+ * Wakes a sleeping server. A hosting plan that stops idle servers needs 10 to 60 seconds to start one, and the
+ * first real request would wait that long (or time out). Calling this when the app opens starts the server while
+ * the splash screen is still showing. Fire and forget: it never throws and only runs once per launch.
+ */
+export function warmUpApi(): Promise<void> {
+  if (!apiWarmUp) {
+    apiWarmUp = fetch(API_URL.replace(/\/api$/, '') + '/up').then(() => undefined, () => undefined);
+  }
+  return apiWarmUp;
+}
+
+const GET_RETRY_DELAY_MS = 1_500;
+
+// Login, registration, OTP, social and password-reset calls answer 401 for wrong credentials, which says nothing
+// about the saved session. /auth/me, /auth/logout and the QR scan/approve calls are made as the signed-in user,
+// so a 401 there does speak for the saved token.
+function isAuthAttemptPath(path: string): boolean {
+  return /^\/v1\/auth\/(?!me(?:[?/]|$)|logout(?:[?/]|$)|qr\/(?:scan|approve)(?:[?/]|$))/.test(path);
+}
+
 const AUTH_TOKEN_STORAGE_KEY = 'melodify_access_token';
 const AUTH_USER_STORAGE_KEY = 'melodify_auth_user';
 const VISITOR_ID_STORAGE_KEY = 'melodify_visitor_id';
@@ -89,6 +112,9 @@ export type Song = {
   genre?: { id: string; name: string } | null;
   topics?: { id: string; name: string; type: string | null }[];
   premium_only?: boolean;
+  /** 1 = bài hot: người chưa có VIP chỉ nghe được đoạn đầu. */
+  is_hot?: number;
+  preview_limit_seconds?: number | null;
   audio_quality?: string | null;
   audio_qualities?: SongAudioQuality[];
   download_url?: string | null;
@@ -111,6 +137,8 @@ export type Lyric = {
   is_synced: boolean;
   plain_lyrics?: string | null;
   synced_lyrics?: string | null;
+  /** Where the text came from, e.g. "NhacCuaTui". */
+  source?: string | null;
 };
 
 export type Artist = {
@@ -179,6 +207,8 @@ export type Topic = {
   status: string;
   song_count: number;
   songs?: Song[];
+  /** True when the API cut the list (it returns at most 500 songs). */
+  songs_truncated?: boolean;
 };
 
 export type Genre = {
@@ -228,6 +258,10 @@ export type HomeBootstrap = {
   playlists: Playlist[];
   discovery: { single_new_releases: Song[]; popular_songs: Song[] };
   trending_artists: TrendingArtist[];
+  /** Public playlists by how often their songs are listened to (absent in a home saved by an older version). */
+  most_played_playlists?: Playlist[];
+  /** Public playlists by how many people favorited them. */
+  most_favorited_playlists?: Playlist[];
 };
 
 type HomeBootstrapResponse = {
@@ -341,6 +375,7 @@ export type VipCheckoutOrder = {
   method: VipPaymentMethod;
   status: 'pending' | string;
   checkout_url: string;
+  expires_in_seconds?: number | null;
   plan: { id: string; name: string };
 };
 
@@ -353,6 +388,7 @@ export type VipPaymentStatus = {
   plan_name: string;
   paid_at: string | null;
   vip_expires_at: string | null;
+  expires_at?: string | null;
 };
 
 export type VipTransactionRecord = {
@@ -394,6 +430,37 @@ async function getAuthToken(): Promise<string | null> {
     tokenRequest = request;
   }
   return tokenRequest;
+}
+
+/** One entry of "Nghe gần đây" as the server returns it: read from the catalog, so it is always current. */
+export type RecentHistoryCard = {
+  id: string;
+  category: 'song' | 'playlist' | 'album' | 'artist' | 'video';
+  title: string;
+  subtitle: string;
+  slug: string | null;
+  image_url: string | null;
+  duration_seconds?: number | null;
+  publisher?: string;
+  played_at: string | null;
+};
+
+export async function getRecentHistory() {
+  const visitorId = await getVisitorId();
+  return apiFetch<{ data: RecentHistoryCard[] }>('/v1/me/recent?visitor_id=' + encodeURIComponent(visitorId), { cache: 'no-store' });
+}
+
+export async function recordRecentVisit(category: RecentHistoryCard['category'], id: string) {
+  const visitorId = await getVisitorId();
+  return apiFetch<{ recorded: boolean }>('/v1/me/recent', jsonRequest({ category, id, visitor_id: visitorId }));
+}
+
+export async function deleteRecentHistory(category: RecentHistoryCard['category'], ids: string[]) {
+  const visitorId = await getVisitorId();
+  return apiFetch<{ deleted: number }>('/v1/me/recent', {
+    method: 'DELETE',
+    body: JSON.stringify({ category, ids, visitor_id: visitorId }),
+  });
 }
 
 export async function getVisitorId(): Promise<string> {
@@ -472,7 +539,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const token = await getAuthToken();
   if (method !== 'GET') {
     const value = await fetchApiResponse<T>(path, init, method, token);
-    if (!path.endsWith('/view')) {
+    // Counting a view or noting a recent visit changes nothing the cached catalog shows.
+    if (!path.endsWith('/view') && !path.startsWith('/v1/me/recent')) {
       clearApiResponseCache();
     }
     return value;
@@ -515,8 +583,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return loadApiGet<T>(path, token, requestKey, memoryTtl);
 }
 
-async function fetchApiResponse<T>(path: string, init: RequestInit, method: string, token: string | null, baseUrl = API_URL): Promise<T> {
+async function fetchApiResponse<T>(path: string, init: RequestInit, method: string, token: string | null, baseUrl = API_URL, attempt = 0): Promise<T> {
   const headers = new Headers(init.headers);
+  const callerSentAuthorization = headers.has('Authorization');
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
   if (token && !headers.has('Authorization')) headers.set('Authorization', 'Bearer ' + token);
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
@@ -538,6 +607,11 @@ async function fetchApiResponse<T>(path: string, init: RequestInit, method: stri
       headers,
       ...(controller ? { signal: controller.signal } : {}),
     });
+    if (response.status === 401 && token && !callerSentAuthorization && !isAuthAttemptPath(path) && tokenValue === token) {
+      // The saved token was rejected (expired, revoked, or the account was disabled). Keeping it would leave the
+      // app showing a signed-in user whose every request fails; the screens read the session again on focus.
+      await clearAuthSession();
+    }
     if (!response.ok) {
       let message = 'Không thể kết nối máy chủ. Vui lòng thử lại.';
       try {
@@ -551,10 +625,16 @@ async function fetchApiResponse<T>(path: string, init: RequestInit, method: stri
     if (response.status === 204) return undefined as T;
     return await response.json() as T;
   } catch (reason) {
+    // A read is safe to repeat: a server that was asleep is usually awake by the second try.
     if (timedOut && !init.signal?.aborted) {
+      if (method === 'GET' && attempt === 0) return fetchApiResponse<T>(path, init, method, token, baseUrl, 1);
       throw new Error(`API phản hồi quá lâu tại ${baseUrl} (15 giây). Kiểm tra máy chủ và thử lại.`);
     }
     if (reason instanceof TypeError) {
+      if (method === 'GET' && attempt === 0 && !init.signal?.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, GET_RETRY_DELAY_MS));
+        return fetchApiResponse<T>(path, init, method, token, baseUrl, 1);
+      }
       let hostname = baseUrl;
       try {
         hostname = new URL(baseUrl).hostname;
@@ -821,7 +901,7 @@ export function listGenres(options: { perPage?: number; page?: number } = {}) {
 }
 
 export function getGenre(slug: string) {
-  return apiFetch<{ data: Genre & { songs?: Song[] } }>('/v1/genres/' + encodeURIComponent(slug));
+  return apiFetch<{ data: Genre & { songs?: Song[]; songs_truncated?: boolean } }>('/v1/genres/' + encodeURIComponent(slug));
 }
 
 export function listPlaylists(options: { query?: string; topic?: string; genre?: string; page?: number; perPage?: number } = {}) {
@@ -858,7 +938,7 @@ export function listAlbums(options: { query?: string; page?: number; perPage?: n
 
 export function getAlbum(identifier: string, visitorId?: string) {
   const query = visitorId ? '?visitor_id=' + encodeURIComponent(visitorId) : '';
-  return apiFetch<{ data: Album & { songs: Song[] } }>('/v1/albums/' + encodeURIComponent(identifier) + query);
+  return apiFetch<{ data: Album & { songs: Song[]; songs_truncated?: boolean } }>('/v1/albums/' + encodeURIComponent(identifier) + query);
 }
 
 export function toggleAlbumFavorite(identifier: string, visitorId: string) {
@@ -877,7 +957,7 @@ export function listArtists(options: { query?: string; perPage?: number } = {}) 
 }
 
 export function getArtist(identifier: string) {
-  return apiFetch<{ data: Artist & { songs?: Song[]; featured_songs?: Song[]; albums?: Album[]; playlists?: Playlist[] } }>(
+  return apiFetch<{ data: Artist & { songs?: Song[]; songs_truncated?: boolean; featured_songs?: Song[]; albums?: Album[]; playlists?: Playlist[] } }>(
     '/v1/artists/' + encodeURIComponent(identifier),
   );
 }
@@ -1021,18 +1101,8 @@ export function exchangeSocialLoginCode(
   }));
 }
 
-export function requestPhoneLoginOtp(phone: string) {
-  return apiFetch<{
-    message: string;
-    data: { phone: string; expires_at: string; resend_after_seconds: number };
-  }>('/v1/auth/phone/request-otp', jsonRequest({ phone }));
-}
-
-export function verifyPhoneLoginOtp(phone: string, code: string) {
-  return apiFetch<AuthResponse>(
-    '/v1/auth/phone/verify',
-    jsonRequest({ phone, code, remember: true, device_name: 'melodify-mobile' }),
-  );
+export function getPreviewLimit(song: Song, isPremium: boolean): number | null {
+  return !isPremium && Number(song.is_hot ?? 0) === 1 ? song.preview_limit_seconds ?? 30 : null;
 }
 
 export async function getAudioSource(
@@ -1044,6 +1114,10 @@ export async function getAudioSource(
   const qualities = song.audio_qualities ?? [];
   const authUser = await getSavedAuthUser();
   const isPremium = Number(authUser?.is_premium ?? 0) === 1;
+  // Tệp tải về là cả bài, nên không cho tải khi tài khoản chỉ được nghe thử.
+  if (purpose === 'download' && getPreviewLimit(song, isPremium) !== null) {
+    throw new Error('Tải bài hát này cần tài khoản VIP.');
+  }
   const selectedQuality = qualityId
     ? qualities.find((quality) => quality.quality_id === qualityId)
     : qualities.find((quality) => quality.available !== false && !quality.premium_only

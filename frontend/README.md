@@ -9,6 +9,7 @@ Frontend website của Melodify được xây dựng bằng Next.js, React, Type
 - TypeScript.
 - Tailwind CSS 4.
 - API wrapper tập trung tại `lib/api.ts`.
+- Tạo mã QR đăng nhập bằng `qrcode`.
 
 ## 2. Cài đặt và chạy
 
@@ -24,7 +25,9 @@ Tạo `frontend/.env.local`:
 NEXT_PUBLIC_API_URL=http://127.0.0.1:8000/api
 ```
 
-Website chạy tại `http://localhost:3000`.
+Website chạy tại `http://localhost:3000`. Cần chạy Backend trước.
+
+Đăng nhập Google/Facebook cần thêm `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, `NEXT_PUBLIC_FACEBOOK_APP_ID` và `NEXT_PUBLIC_FACEBOOK_GRAPH_VERSION` (xem `.env.example`).
 
 Các lệnh:
 
@@ -33,6 +36,7 @@ npm run dev
 npm run lint
 npm run build
 npm run start
+node --experimental-strip-types --test tests/unit/*.test.mjs
 ```
 
 ## 3. Nguyên tắc tổ chức component
@@ -43,40 +47,7 @@ Không viết toàn bộ JSX, xử lý API và logic nghiệp vụ trực tiếp
 
 Khi pull dự án về, hãy tìm code theo tên chức năng trong `components/`. Mỗi chức năng của website phải nằm trong một folder riêng, để người đọc có thể biết ngay UI, API và type của chức năng đó đang ở đâu. Không dồn code của nhiều chức năng vào một page hoặc một component lớn.
 
-Hiện tại project đã có các folder `home`, `music`, `player` và `shared`. Khi thêm chức năng mới, hãy tạo thêm folder theo tên chức năng thật như `playlist`, `profile` hoặc tên phù hợp với nghiệp vụ:
-
-```text
-frontend/
-├── app/
-│   ├── page.tsx                 # Chỉ redirect đến route home
-│   └── home/
-│       └── page.tsx             # Chỉ gọi các section của home
-├── components/
-│   ├── layout/
-│   │   ├── AppLayout.tsx
-│   │   └── index.ts              # Export layout dùng chung
-│   ├── home/
-│   │   ├── sections/
-│   │   │   ├── HeroSection.tsx
-│   │   │   └── FeaturedSongsSection.tsx
-│   │   └── index.ts
-│   ├── music/
-│   │   ├── SongCard.tsx
-│   │   └── index.ts
-│   ├── player/
-│   │   ├── MusicPlayer.tsx
-│   │   ├── PlayerControls.tsx
-│   │   └── index.ts
-│   └── shared/
-│       ├── Button.tsx
-│       ├── Modal.tsx
-│       ├── Loading.tsx
-│       └── index.ts
-├── lib/
-│   └── api.ts
-└── types/
-    └── index.ts
-```
+Các folder hiện có trong `components/`: `albums`, `artists`, `auth`, `charts`, `favorites`, `follow`, `for-you`, `home`, `legal`, `library`, `me`, `music`, `player`, `playlists`, `recent`, `search`, `songs`, `upload`, `videos`, cùng `layout`, `shared` và `icons` dùng chung. Route nằm trong `app/`.
 
 ### Quy tắc bắt buộc
 
@@ -122,7 +93,7 @@ Luồng chuẩn:
 app/<feature>/page.tsx → components/<feature>/sections → component nhỏ → API wrapper → Laravel API
 ```
 
-Component không được biết thông tin MongoDB, Cloudinary secret hoặc Gmail. Chỉ biến `NEXT_PUBLIC_API_URL` được phép xuất hiện ở frontend.
+Component không được biết thông tin MongoDB, Cloudinary secret hoặc Gmail. Frontend chỉ được chứa các biến công khai bắt đầu bằng `NEXT_PUBLIC_`.
 
 Ví dụ tổ chức cho bất kỳ feature nào:
 

@@ -240,7 +240,7 @@ export default function MusicPlayer() {
       setFavoriteState({ songId: track.id, favorited: response.favorited });
       setEngagementCounts((current) => ({ ...current, [track.id]: { favorites: response.favorites, shares: current[track.id]?.shares ?? track.shareCount ?? 0 } }));
     } catch {
-      setActionFeedback('Không thể cập nhật lượt yêu thích. Hãy kiểm tra kết nối API rồi thử lại.');
+      setActionFeedback('Không thể cập nhật lượt yêu thích. Hãy kiểm tra mạng rồi thử lại.');
     } finally {
       setIsFavoritePending(false);
     }
@@ -269,7 +269,7 @@ export default function MusicPlayer() {
       setEngagementCounts((current) => ({ ...current, [track.id]: { favorites: current[track.id]?.favorites ?? track.favoriteCount ?? 0, shares: response.shares } }));
       setActionFeedback(source === 'facebook' ? 'Đã mở chia sẻ Facebook.' : 'Đã sao chép đường dẫn.');
     } catch {
-      setActionFeedback('Đã chia sẻ nhưng máy chủ chưa ghi nhận lượt chia sẻ. Hãy kiểm tra kết nối API.');
+      setActionFeedback('Đã chia sẻ nhưng chưa ghi nhận được lượt chia sẻ.');
     } finally {
       setSharePending(false);
     }
@@ -286,7 +286,7 @@ export default function MusicPlayer() {
           <button type="button" role="menuitem" onClick={() => void handleShare('copy_link')} className="block w-full rounded-lg px-3 py-2.5 text-left hover:bg-white/10 hover:text-[#00d3e5] focus-visible:outline-2 focus-visible:outline-cyan-300">Sao chép đường dẫn</button>
         </div> : null}
       </div>
-              <SongRowActionMenu placement="up" buttonClassName="!size-10" iconClassName="size-6" onStatus={setActionFeedback} onShareRecorded={(shares) => setEngagementCounts((current) => ({ ...current, [track.id]: { favorites: current[track.id]?.favorites ?? track.favoriteCount ?? 0, shares } }))} downloadUrl={track.downloadUrl} song={{ id: track.id, slug: track.slug ?? null, title: track.title, duration_seconds: track.durationSeconds, artist: track.artists?.[0] ?? null, artists: track.artists, cover_url: track.coverUrl, audio_url: track.audioUrl, audio_qualities: track.audioQualities, download_url: track.downloadUrl, preview_url: null, premium_only: track.premiumOnly }} />
+              <SongRowActionMenu placement="up" buttonClassName="!size-10" iconClassName="size-6" onStatus={setActionFeedback} onShareRecorded={(shares) => setEngagementCounts((current) => ({ ...current, [track.id]: { favorites: current[track.id]?.favorites ?? track.favoriteCount ?? 0, shares } }))} downloadUrl={track.downloadUrl} song={{ id: track.id, slug: track.slug ?? null, title: track.title, duration_seconds: track.durationSeconds, artist: track.artists?.[0] ?? null, artists: track.artists, cover_url: track.coverUrl, audio_url: track.audioUrl, audio_qualities: track.audioQualities, download_url: track.downloadUrl, preview_url: null, premium_only: track.premiumOnly, is_hot: track.isHot ? 1 : 0 }} />
     </>} /> : null}
     <div role="region" aria-label="Trình phát nhạc" className={`fixed bottom-0 left-0 z-50 flex w-full flex-col px-2.5 py-1.5 text-white sm:px-3 ${lyricsVisible ? 'h-[98px] bg-transparent' : 'h-[74px] border-t border-white/[0.04] bg-[#242424] shadow-[0_-12px_30px_rgba(0,0,0,0.2)]'}`}>
       {lyricsVisible && track ? <div className="flex h-6 shrink-0 items-center gap-2 px-5 text-[11px] tabular-nums text-white/70 sm:px-9">
@@ -294,6 +294,7 @@ export default function MusicPlayer() {
         <input aria-label="Tiến trình trong lời bài hát" type="range" min="0" max={displayDuration} step="0.01" value={displayElapsed} onChange={(event) => seek(Number(event.target.value))} className="h-1 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-white/20 accent-white" />
         <span>{formatPlaybackTime(displayDuration)}</span>
       </div> : null}
+      {track && !lyricsVisible ? <input aria-label="Tua bài hát" type="range" min="0" max={displayDuration} step="0.01" value={displayElapsed} onChange={(event) => seek(Number(event.target.value))} className="absolute inset-x-0 -top-1 h-1.5 w-full cursor-pointer appearance-none bg-white/15 accent-white lg:hidden" /> : null}
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 lg:grid-cols-[minmax(240px,350px)_minmax(280px,1fr)_minmax(220px,350px)] lg:gap-4">
         {track ? (
           <div className="flex min-w-0 items-center gap-2.5">
@@ -307,7 +308,7 @@ export default function MusicPlayer() {
             </div>
             <div className="ml-auto hidden items-center gap-2 sm:flex">
               <button type="button" aria-label={isLiked ? 'Bỏ yêu thích' : 'Thêm vào yêu thích'} aria-pressed={isLiked} disabled={isFavoritePending} onClick={() => void handleFavorite()} className="grid size-7 place-items-center rounded-full text-white/65 outline-none transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-[#00d3e5] disabled:cursor-wait disabled:opacity-50"><HeartIcon filled={isLiked} /></button>
-              <SongRowActionMenu placement="up" onStatus={setActionFeedback} onShareRecorded={(shares) => setEngagementCounts((current) => ({ ...current, [track.id]: { favorites: current[track.id]?.favorites ?? track.favoriteCount ?? 0, shares } }))} downloadUrl={track.downloadUrl} song={{ id: track.id, slug: track.slug ?? null, title: track.title, duration_seconds: track.durationSeconds, artist: track.artists?.[0] ?? null, artists: track.artists, cover_url: track.coverUrl, audio_url: track.audioUrl, audio_qualities: track.audioQualities, download_url: track.downloadUrl, preview_url: null, premium_only: track.premiumOnly }} />
+              <SongRowActionMenu placement="up" onStatus={setActionFeedback} onShareRecorded={(shares) => setEngagementCounts((current) => ({ ...current, [track.id]: { favorites: current[track.id]?.favorites ?? track.favoriteCount ?? 0, shares } }))} downloadUrl={track.downloadUrl} song={{ id: track.id, slug: track.slug ?? null, title: track.title, duration_seconds: track.durationSeconds, artist: track.artists?.[0] ?? null, artists: track.artists, cover_url: track.coverUrl, audio_url: track.audioUrl, audio_qualities: track.audioQualities, download_url: track.downloadUrl, preview_url: null, premium_only: track.premiumOnly, is_hot: track.isHot ? 1 : 0 }} />
             </div>
           </div>
         ) : (
@@ -335,10 +336,12 @@ export default function MusicPlayer() {
         </div>
 
         <div className="ml-auto flex items-center gap-1.5 sm:gap-3">
-          {lyricsVisible ? <PlayerButton label="Bài trước" onClick={playPrevious} className="size-7 lg:hidden" disabled={!track}><PreviousIcon /></PlayerButton> : null}
+          <PlayerButton label="Phát ngẫu nhiên" pressed={shuffle} onClick={toggleShuffle} className={`hidden size-7 sm:grid lg:hidden ${shuffle ? '!text-[#00d3e5]' : ''}`} disabled={!track}><ShuffleIcon /></PlayerButton>
+          <PlayerButton label="Bài trước" onClick={playPrevious} className="size-7 lg:hidden" disabled={!track}><PreviousIcon /></PlayerButton>
           <PlayerButton label={isPlaying ? 'Tạm dừng' : 'Phát'} onClick={togglePlay} className="size-9 bg-white !text-[#202020] lg:hidden" disabled={!track}>{isLoading ? <span role="status" aria-label="Đang tải âm thanh" className="size-5 animate-spin rounded-full border-2 border-current border-t-transparent" /> : isPlaying ? <span className="font-bold">Ⅱ</span> : <PlayGlyph className="size-5" />}</PlayerButton>
-          {lyricsVisible ? <PlayerButton label="Bài tiếp theo" onClick={playNext} className="size-7 lg:hidden" disabled={!track}><NextIcon /></PlayerButton> : null}
-          {track ? <div ref={qualityControlRef} className="relative flex shrink-0 items-center">
+          <PlayerButton label="Bài tiếp theo" onClick={playNext} className="size-7 lg:hidden" disabled={!track}><NextIcon /></PlayerButton>
+          <PlayerButton label={repeatMode === 'one' ? 'Lặp lại một bài' : repeatMode === 'all' ? 'Lặp lại toàn bộ danh sách' : 'Bật lặp lại toàn bộ danh sách'} pressed={repeatMode !== 'off'} onClick={cycleRepeat} className={`relative hidden size-7 sm:grid lg:hidden ${repeatMode !== 'off' ? '!text-[#00d3e5]' : ''}`} disabled={!track}><RepeatIcon mode={repeatMode} /></PlayerButton>
+          {track ? <div ref={qualityControlRef} className="relative hidden shrink-0 items-center min-[420px]:flex">
             <button ref={qualityButtonRef} type="button" aria-label={`Chất lượng nghe: ${track.qualityLabel || 'mặc định'}`} aria-expanded={panel === 'quality'} aria-controls={panel === 'quality' ? 'player-audio-quality' : undefined} onClick={() => {
               if (panel === 'quality') {
                 setPanel(null);

@@ -10,9 +10,10 @@ import { getAlbum, getVisitorId, recordAlbumShare, toggleAlbumFavorite, type Alb
 
 import styles from './AlbumDetailPage.module.css';
 import { ArtistLink, ArtistNames } from '@/components/artists';
+import { SongListLimitNotice } from '@/components/songs/SongListLimitNotice';
 import { SongRowActionMenu } from '@/components/songs/SongRowActionMenu';
 import { AddSongsToPlaylistDialog } from '@/components/playlists/AddSongsToPlaylistDialog';
-import { recentSongItem, recordRecentItem, songPath } from '@/lib/recent-history';
+import { recentAlbumItem, recentSongItem, recordRecentItem, songPath } from '@/lib/recent-history';
 import { downloadSongFiles, setSongFavorites } from '@/lib/song-actions';
 import { copyTextToClipboard } from '@/lib/clipboard';
 
@@ -165,6 +166,7 @@ export default function AlbumDetailPage({ slug }: { slug: string }) {
       .then((response) => {
         if (!cancelled) {
           setRequest({ slug, album: response.data, visibleCount: 30, isLoading: false, error: '' });
+          recordRecentItem(recentAlbumItem(response.data));
           setSelectedIds([]);
           setIsFavorite(Boolean(response.data.is_favorite));
           setFavoriteCount(response.data.favorite_count ?? 0);
@@ -418,6 +420,7 @@ export default function AlbumDetailPage({ slug }: { slug: string }) {
               <span aria-hidden="true">⌄</span>
             </button>
           ) : null}
+          <SongListLimitNotice truncated={album.songs_truncated} shown={album.songs.length} total={album.song_count} />
         </section>
 
         <AddSongsToPlaylistDialog songs={selectedSongs} open={isPlaylistDialogOpen} onClose={() => setIsPlaylistDialogOpen(false)} onAdded={setShareStatus} />

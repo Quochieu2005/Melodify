@@ -1,4 +1,19 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api";
+
+let apiWarmUp: Promise<void> | null = null;
+
+/**
+ * Wakes a sleeping server. A hosting plan that stops idle servers needs 10 to 60 seconds to start one, so the
+ * first page load would wait that long. Calling this as soon as the app mounts starts the server earlier.
+ * Fire and forget: it never throws and only runs once per page load.
+ */
+export function warmUpApi(): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  if (!apiWarmUp) {
+    apiWarmUp = fetch(API_URL.replace(/\/api\/?$/, "") + "/up", { mode: "no-cors", cache: "no-store" }).then(() => undefined, () => undefined);
+  }
+  return apiWarmUp;
+}
 let inMemoryVisitorId: string | null = null;
 
 export type Lyric = {
@@ -185,6 +200,7 @@ export type VipCheckoutOrder = {
   method: VipPaymentMethod;
   status: "pending";
   checkout_url: string;
+  expires_in_seconds?: number | null;
   plan: { id: string; name: string };
 };
 
@@ -197,6 +213,7 @@ export type VipPaymentStatus = {
   plan_name: string;
   paid_at: string | null;
   vip_expires_at: string | null;
+  expires_at?: string | null;
 };
 
 export type VipTransactionRecord = {
@@ -227,6 +244,10 @@ export type HomeBootstrap = {
   playlists: Playlist[];
   discovery: HomeDiscovery;
   trending_artists: HomeTrendingArtist[];
+  /** Public playlists ordered by how often their songs are listened to. */
+  most_played_playlists?: Playlist[];
+  /** Public playlists ordered by how many people favorited them. */
+  most_favorited_playlists?: Playlist[];
 };
 
 export type Artist = {
@@ -258,6 +279,8 @@ export type ArtistDetail = Artist & {
   songs?: Song[];
   featured_songs?: Song[];
   song_count?: number;
+  /** True when the artist has more songs than the API returns (at most 500, sorted by title). */
+  songs_truncated?: boolean;
   featured_song_count?: number;
   followers_count?: number;
   albums?: AlbumRecord[];
@@ -315,6 +338,8 @@ export type AlbumRecord = {
 
 export type AlbumDetail = AlbumRecord & {
   songs: Song[];
+  /** True when the API cut the list (it returns at most 500 songs); song_count is the real total. */
+  songs_truncated?: boolean;
 };
 
 export type Banner = {
@@ -400,14 +425,14 @@ export type QrLoginStartResponse = {
   session_id: string;
   qr_payload: string;
   poll_token: string;
-  status: "pending" | "approved" | "completed" | "expired";
+  status: "pending" | "scanned" | "approved" | "completed" | "expired";
   expires_at: string;
   poll_interval_seconds: number;
 };
 
 export type QrLoginStatusResponse = {
   message?: string;
-  status: "pending" | "approved" | "completed" | "expired";
+  status: "pending" | "scanned" | "approved" | "completed" | "expired";
   token?: string;
   token_type?: string;
   expires_at?: string;
@@ -439,7 +464,7 @@ const PERSISTED_CATALOG_PATHS = new Set([
   "/v1/artists/trending",
 ]);
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
-const catalogResponseCache = new Map<string, { expiresAt: number; staleUntil: number; value: unknown }>();
+const catalogResponseCache = new Map<string, { expiresAt: number; value: unknown }>();
 let catalogCacheGeneration = 0;
 
 function clearCatalogResponseCache() {
@@ -449,6 +474,10 @@ function clearCatalogResponseCache() {
   if (typeof window !== "undefined") {
     try {
       window.localStorage.removeItem(HOME_BOOTSTRAP_PERSISTED_CACHE_KEY);
+      for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
+        const key = window.localStorage.key(index);
+        if (key?.startsWith(CATALOG_PERSISTED_CACHE_PREFIX)) window.localStorage.removeItem(key);
+      }
     } catch {
       // Browser storage may be disabled or full; the in-memory cache still works.
     }
@@ -567,15 +596,6 @@ function catalogCacheTtl(path: string): number {
   return /^\/v1\/(banners|home\/bootstrap|topics|genres|albums|playlists|artists|artists\/trending|charts(?:\/[^/]+)?|subscription-plans)$/.test(pathname) ? 30_000 : 0;
 }
 
-function catalogCacheStaleWindow(path: string): number {
-  if (path.split('?')[0] === '/v1/home/bootstrap') return HOME_BOOTSTRAP_PERSISTED_MAX_AGE;
-  if (/^\/v1\/(topics|genres)(\?|$)/.test(path)) return 24 * 60 * 60 * 1_000;
-  if (path.startsWith('/v1/banners?daily=1')) return 6 * 60 * 60 * 1_000;
-  if (/^\/v1\/(albums|playlists)(\?|$)/.test(path)) return 30 * 60 * 1_000;
-  if (path === '/v1/charts' || path === '/v1/home/discovery') return 5 * 60 * 1_000;
-  if (path === '/v1/artists/trending') return 15 * 60 * 1_000;
-  return 30_000;
-}
 const songFavoriteStates = new Map<string, boolean>();
 const importedLibraries = new Map<string, Promise<void>>();
 
@@ -765,8 +785,6 @@ export async function apiFetch<T>(
   const shareRequest = method === "GET" && !Object.keys(init ?? {}).some((key) => key !== 'method');
   const ttl = shareRequest && typeof window !== "undefined" ? catalogCacheTtl(path) : 0;
   const generation = catalogCacheGeneration;
-  let hasStaleValue = false;
-  let staleValue: unknown;
 
   if (ttl > 0) {
     let cached = catalogResponseCache.get(requestKey);
@@ -775,7 +793,6 @@ export async function apiFetch<T>(
       if (persisted) {
         cached = {
           expiresAt: persisted.savedAt + ttl,
-          staleUntil: persisted.savedAt + HOME_BOOTSTRAP_PERSISTED_MAX_AGE,
           value: persisted.value,
         };
         catalogResponseCache.set(requestKey, cached);
@@ -786,27 +803,21 @@ export async function apiFetch<T>(
       if (persisted) {
         cached = {
           expiresAt: persisted.savedAt + ttl,
-          staleUntil: persisted.savedAt + ttl + catalogCacheStaleWindow(path),
           value: persisted.value,
         };
         catalogResponseCache.set(requestKey, cached);
       }
     }
     if (cached && cached.expiresAt > Date.now()) return cached.value as T;
-    if (cached && cached.staleUntil > Date.now()) {
-      hasStaleValue = true;
-      staleValue = cached.value;
-    } else {
-      catalogResponseCache.delete(requestKey);
-    }
+    catalogResponseCache.delete(requestKey);
   }
   if (shareRequest) {
     const pending = inFlightGetRequests.get(requestKey);
-    if (pending) return hasStaleValue ? staleValue as T : pending as Promise<T>;
+    if (pending) return pending as Promise<T>;
   }
 
   const request = (async () => {
-    if (storedToken && (/^\/v1\/(me\/library|favorites\/songs)/.test(path) || /\/(favorite)(\?|$)/.test(path) || /^\/v1\/(songs|albums|playlists)\/[^/]+(?:\?|$)/.test(path))) {
+    if (storedToken && (/^\/v1\/(me\/(library|recent)|favorites\/songs)/.test(path) || /\/(favorite)(\?|$)/.test(path) || /^\/v1\/(songs|albums|playlists)\/[^/]+(?:\?|$)/.test(path))) {
       await importLegacyLibrary(storedToken);
     }
     const requestInit: RequestInit = {
@@ -845,12 +856,11 @@ export async function apiFetch<T>(
     }
 
     const payload = await response.json() as T;
-    if (method !== "GET" && !/\/view(?:\?|$)/.test(path)) clearCatalogResponseCache();
+    if (method !== "GET" && !/\/view(?:\?|$)|^\/v1\/me\/recent/.test(path)) clearCatalogResponseCache();
     if (ttl > 0 && generation === catalogCacheGeneration) {
       const expiresAt = Date.now() + ttl;
       catalogResponseCache.set(requestKey, {
         expiresAt,
-        staleUntil: expiresAt + catalogCacheStaleWindow(path),
         value: payload,
       });
       if (method === "GET" && path === "/v1/home/bootstrap") {
@@ -871,14 +881,6 @@ export async function apiFetch<T>(
   if (!shareRequest) return request;
 
   inFlightGetRequests.set(requestKey, request);
-  if (hasStaleValue) {
-    void request.finally(() => {
-      if (inFlightGetRequests.get(requestKey) === request) {
-        inFlightGetRequests.delete(requestKey);
-      }
-    }).catch(() => undefined);
-    return staleValue as T;
-  }
   try {
     return await request;
   } finally {
@@ -1540,6 +1542,48 @@ export async function getPlaylist(playlistId: string, visitorId?: string) {
   return apiFetch<{ data: Playlist }>(
     `/v1/playlists/${encodeURIComponent(playlistId)}${query}`,
   );
+}
+
+/** One entry of "Nghe gần đây" as the server returns it: read from the catalog, so it is always current. */
+export type RecentHistoryCard = {
+  id: string;
+  category: "song" | "playlist" | "album" | "artist" | "video";
+  title: string;
+  subtitle: string;
+  slug: string | null;
+  image_url: string | null;
+  duration_seconds?: number | null;
+  publisher?: string;
+  played_at: string | null;
+};
+
+export function getRecentHistory() {
+  return apiFetch<{ data: RecentHistoryCard[] }>(`/v1/me/recent?visitor_id=${encodeURIComponent(getVisitorId())}`);
+}
+
+export function recordRecentVisit(category: RecentHistoryCard["category"], id: string) {
+  return apiFetch<{ recorded: boolean }>("/v1/me/recent", jsonRequest({ category, id, visitor_id: getVisitorId() }));
+}
+
+export function deleteRecentHistory(category: RecentHistoryCard["category"], ids: string[]) {
+  return apiFetch<{ deleted: number }>("/v1/me/recent", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category, ids, visitor_id: getVisitorId() }),
+  });
+}
+
+/** The signed-in account's favorites share link: a token while sharing is on, null while it is off. */
+export function createFavoriteShare() {
+  return apiFetch<{ data: { token: string | null } }>("/v1/me/favorites/share", { method: "POST" });
+}
+
+export function deleteFavoriteShare() {
+  return apiFetch<{ data: { token: string | null } }>("/v1/me/favorites/share", { method: "DELETE" });
+}
+
+export function getSharedFavorites(token: string) {
+  return apiFetch<{ data: { owner: { name: string; avatar_url: string | null }; songs: Song[] } }>(`/v1/shared/favorites/${encodeURIComponent(token)}`, { cache: "no-store" });
 }
 
 export function getVisitorId() {

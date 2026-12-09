@@ -2,11 +2,14 @@
 
 use App\Http\Controllers\Api\BrowserSocialAuthController;
 use App\Http\Controllers\Api\CatalogController;
+use App\Http\Controllers\Api\FavoriteShareController;
 use App\Http\Controllers\Api\FollowController;
+use App\Http\Controllers\Api\MediaTokenController;
 use App\Http\Controllers\Api\MobileSocialAuthController;
 use App\Http\Controllers\Api\PasswordAuthController;
 use App\Http\Controllers\Api\PhoneAuthController;
 use App\Http\Controllers\Api\QrAuthController;
+use App\Http\Controllers\Api\RecentHistoryController;
 use App\Http\Controllers\Api\SocialAuthController;
 use App\Http\Controllers\Api\SongReportController;
 use App\Http\Controllers\Api\SubscriptionPlanController;
@@ -135,6 +138,9 @@ Route::prefix('v1')->name('api.v1.')->middleware(['admin.timing', 'api.user.opti
         Route::post('/artists/{identifier}/follow', [FollowController::class, 'artist'])->middleware('throttle:60,1')->name('artists.follow');
         Route::post('/users/{identifier}/follow', [FollowController::class, 'user'])->middleware('throttle:60,1')->name('users.follow');
         Route::get('/auth/me', [SocialAuthController::class, 'me'])->name('auth.me');
+        Route::post('/auth/media-token', [MediaTokenController::class, 'store'])
+            ->middleware('throttle:60,1')
+            ->name('auth.media-token');
         Route::post('/auth/logout', [SocialAuthController::class, 'logout'])->name('auth.logout');
         Route::post('/auth/qr/scan', [QrAuthController::class, 'scan'])
             ->middleware('throttle:20,1')
@@ -177,60 +183,75 @@ Route::prefix('v1')->name('api.v1.')->middleware(['admin.timing', 'api.user.opti
     });
 
     Route::get('/me/library', [UserLibraryController::class, 'index'])->name('me.library');
+    Route::get('/me/recent', [RecentHistoryController::class, 'index'])->middleware('throttle:120,1,recent')->name('me.recent.index');
+    Route::post('/me/recent', [RecentHistoryController::class, 'store'])->middleware('throttle:120,1,recent')->name('me.recent.store');
+    Route::delete('/me/recent', [RecentHistoryController::class, 'destroy'])->middleware('throttle:60,1,recent')->name('me.recent.destroy');
     Route::get('/users/{identifier}', [FollowController::class, 'show'])->name('users.show');
-    Route::get('/search', [CatalogController::class, 'search'])->middleware('throttle:120,1')->name('search');
+    Route::get('/search', [CatalogController::class, 'search'])->middleware('throttle:60,1,search')->name('search');
 
-    Route::get('/topics', [CatalogController::class, 'topics'])->name('topics.index');
-    Route::get('/topics/{slug}', [CatalogController::class, 'topic'])->name('topics.show');
-    Route::get('/genres', [CatalogController::class, 'genres'])->name('genres.index');
-    Route::get('/genres/{slug}', [CatalogController::class, 'genre'])->name('genres.show');
-    Route::get('/for-you/artists', [CatalogController::class, 'forYouArtists'])->name('for-you.artists');
-    Route::get('/for-you/song', [CatalogController::class, 'forYouSong'])->name('for-you.song');
-    Route::get('/banners', [CatalogController::class, 'banners'])->name('banners.index');
-    Route::get('/banners/{slug}', [CatalogController::class, 'banner'])->name('banners.show');
-    Route::get('/albums', [CatalogController::class, 'albums'])->name('albums.index');
+    Route::get('/topics', [CatalogController::class, 'topics'])->middleware('throttle:240,1,catalog')->name('topics.index');
+    Route::get('/topics/{slug}', [CatalogController::class, 'topic'])->middleware('throttle:240,1,catalog')->name('topics.show');
+    Route::get('/genres', [CatalogController::class, 'genres'])->middleware('throttle:240,1,catalog')->name('genres.index');
+    Route::get('/genres/{slug}', [CatalogController::class, 'genre'])->middleware('throttle:240,1,catalog')->name('genres.show');
+    Route::get('/for-you/artists', [CatalogController::class, 'forYouArtists'])->middleware('throttle:240,1,catalog')->name('for-you.artists');
+    Route::get('/for-you/song', [CatalogController::class, 'forYouSong'])->middleware('throttle:240,1,catalog')->name('for-you.song');
+    Route::get('/banners', [CatalogController::class, 'banners'])->middleware('throttle:240,1,catalog')->name('banners.index');
+    Route::get('/banners/{slug}', [CatalogController::class, 'banner'])->middleware('throttle:240,1,catalog')->name('banners.show');
+    Route::get('/albums', [CatalogController::class, 'albums'])->middleware('throttle:240,1,catalog')->name('albums.index');
     Route::post('/albums/{slug}/favorite', [CatalogController::class, 'toggleAlbumFavorite'])
         ->middleware(['api.user', 'throttle:60,1'])
         ->name('albums.favorite');
     Route::post('/albums/{slug}/share', [CatalogController::class, 'recordAlbumShare'])
         ->middleware('throttle:60,1')
         ->name('albums.share');
-    Route::get('/albums/{slug}', [CatalogController::class, 'album'])->name('albums.show');
-    Route::get('/artists', [CatalogController::class, 'artists'])->name('artists.index');
-    Route::get('/artists/trending', [CatalogController::class, 'trendingArtists'])->name('artists.trending');
+    Route::get('/albums/{slug}', [CatalogController::class, 'album'])->middleware('throttle:240,1,catalog')->name('albums.show');
+    Route::get('/artists', [CatalogController::class, 'artists'])->middleware('throttle:240,1,catalog')->name('artists.index');
+    Route::get('/artists/trending', [CatalogController::class, 'trendingArtists'])->middleware('throttle:240,1,catalog')->name('artists.trending');
     Route::post('/artists/{slug}/view', [CatalogController::class, 'recordArtistView'])
         ->middleware(['api.user.optional', 'throttle:60,1,artist-view'])
         ->name('artists.view');
-    Route::get('/artists/{slug}', [CatalogController::class, 'artist'])->name('artists.show');
-    Route::get('/playlists', [CatalogController::class, 'playlists'])->name('playlists.index');
-    Route::get('/playlists/{slug}', [CatalogController::class, 'playlist'])->name('playlists.show');
+    Route::get('/artists/{slug}', [CatalogController::class, 'artist'])->middleware('throttle:240,1,catalog')->name('artists.show');
+    Route::get('/playlists', [CatalogController::class, 'playlists'])->middleware('throttle:240,1,catalog')->name('playlists.index');
+    Route::get('/playlists/{slug}', [CatalogController::class, 'playlist'])->middleware('throttle:240,1,catalog')->name('playlists.show');
     Route::post('/playlists/{slug}/favorite', [CatalogController::class, 'togglePlaylistFavorite'])
         ->middleware(['api.user', 'throttle:60,1'])
         ->name('playlists.favorite');
     Route::post('/playlists/{slug}/share', [CatalogController::class, 'recordPlaylistShare'])
         ->middleware('throttle:60,1')
         ->name('playlists.share');
-    Route::get('/charts', [CatalogController::class, 'charts'])->name('charts.index');
+    Route::get('/charts', [CatalogController::class, 'charts'])->middleware('throttle:240,1,catalog')->name('charts.index');
     Route::post('/charts/{slug}/share', [CatalogController::class, 'recordChartShare'])
         ->middleware('throttle:60,1')
         ->name('charts.share');
-    Route::get('/charts/{slug}', [CatalogController::class, 'chart'])->name('charts.show');
+    Route::get('/charts/{slug}', [CatalogController::class, 'chart'])->middleware('throttle:240,1,catalog')->name('charts.show');
     Route::get('/subscription-plans', [SubscriptionPlanController::class, 'index'])->name('subscription-plans.index');
-    Route::get('/home/bootstrap', [CatalogController::class, 'homeBootstrap'])->name('home.bootstrap');
-    Route::get('/home/discovery', [CatalogController::class, 'homeDiscovery'])->name('home.discovery');
-    Route::get('/songs', [CatalogController::class, 'songs'])->name('songs.index');
-    Route::get('/songs/popular', [CatalogController::class, 'popularSongs'])->name('songs.popular');
+    Route::get('/home/bootstrap', [CatalogController::class, 'homeBootstrap'])->middleware('throttle:240,1,catalog')->name('home.bootstrap');
+    Route::get('/home/discovery', [CatalogController::class, 'homeDiscovery'])->middleware('throttle:240,1,catalog')->name('home.discovery');
+    Route::get('/songs', [CatalogController::class, 'songs'])->middleware('throttle:240,1,catalog')->name('songs.index');
+    Route::get('/songs/popular', [CatalogController::class, 'popularSongs'])->middleware('throttle:240,1,catalog')->name('songs.popular');
+    Route::middleware(['api.user', 'throttle:30,1,favorite-share'])->group(function () {
+        Route::get('/me/favorites/share', [FavoriteShareController::class, 'show'])->name('me.favorites.share.show');
+        Route::post('/me/favorites/share', [FavoriteShareController::class, 'store'])->name('me.favorites.share.store');
+        Route::delete('/me/favorites/share', [FavoriteShareController::class, 'destroy'])->name('me.favorites.share.destroy');
+    });
+    Route::get('/shared/favorites/{token}', [CatalogController::class, 'sharedFavorites'])
+        ->where('token', '[A-Za-z0-9]{32}')
+        ->middleware('throttle:240,1,catalog')
+        ->name('shared.favorites');
     Route::get('/favorites/songs', [CatalogController::class, 'favoriteSongs'])
         ->middleware('api.user')
         ->name('favorites.songs');
     Route::post('/favorites/songs/reorder', [CatalogController::class, 'reorderFavoriteSongs'])
         ->middleware(['api.user', 'throttle:30,1'])
         ->name('favorites.songs.reorder');
+    // These proxy whole audio/video files through our server, so one visitor must not be able to pull them without limit.
+    // The limit is generous because players seek with many range requests.
     Route::get('/songs/external/{externalId}/audio', [AudioController::class, 'streamExternal'])
-        ->middleware('api.user.optional')
+        ->where('externalId', '[A-Za-z0-9]{4,80}')
+        ->middleware(['api.user.optional', 'throttle:300,1,media-stream'])
         ->name('songs.external-audio');
     Route::get('/songs/{slug}/audio', [AudioController::class, 'stream'])
-        ->middleware('api.user.optional')
+        ->middleware(['api.user.optional', 'throttle:300,1,media-stream'])
         ->name('songs.audio');
     Route::post('/songs/{slug}/view', [CatalogController::class, 'recordSongView'])
         ->middleware(['api.user.optional', 'throttle:120,1,song-view'])
@@ -244,9 +265,9 @@ Route::prefix('v1')->name('api.v1.')->middleware(['admin.timing', 'api.user.opti
     Route::post('/songs/{slug}/report', [SongReportController::class, 'store'])
         ->middleware(['api.user.optional', 'throttle:10,1'])
         ->name('songs.report');
-    Route::get('/songs/{slug}/lyrics', [CatalogController::class, 'lyrics'])->name('songs.lyrics');
-    Route::get('/songs/{slug}', [CatalogController::class, 'song'])->name('songs.show');
-    Route::get('/videos', [CatalogController::class, 'videos'])->name('videos.index');
+    Route::get('/songs/{slug}/lyrics', [CatalogController::class, 'lyrics'])->middleware('throttle:240,1,catalog')->name('songs.lyrics');
+    Route::get('/songs/{slug}', [CatalogController::class, 'song'])->middleware('throttle:240,1,catalog')->name('songs.show');
+    Route::get('/videos', [CatalogController::class, 'videos'])->middleware('throttle:240,1,catalog')->name('videos.index');
     Route::post('/videos/{slug}/view', [CatalogController::class, 'recordVideoView'])
         ->middleware('throttle:60,1')
         ->name('videos.view');
@@ -259,7 +280,7 @@ Route::prefix('v1')->name('api.v1.')->middleware(['admin.timing', 'api.user.opti
     Route::post('/videos/{slug}/report', [VideoReportController::class, 'store'])
         ->middleware('throttle:10,1')
         ->name('videos.report');
-    Route::get('/videos/{slug}/download', [VideoController::class, 'download'])->name('videos.download');
-    Route::get('/videos/{slug}/stream', [VideoController::class, 'stream'])->name('videos.stream');
-    Route::get('/videos/{slug}', [CatalogController::class, 'video'])->name('videos.show');
+    Route::get('/videos/{slug}/download', [VideoController::class, 'download'])->middleware('throttle:300,1,media-stream')->name('videos.download');
+    Route::get('/videos/{slug}/stream', [VideoController::class, 'stream'])->middleware('throttle:300,1,media-stream')->name('videos.stream');
+    Route::get('/videos/{slug}', [CatalogController::class, 'video'])->middleware('throttle:240,1,catalog')->name('videos.show');
 });

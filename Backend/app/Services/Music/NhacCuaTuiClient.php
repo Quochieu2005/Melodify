@@ -2,6 +2,7 @@
 
 namespace App\Services\Music;
 
+use App\Support\PublicUrl;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -233,10 +234,10 @@ class NhacCuaTuiClient
      * The returned response is streamed by the application so browsers do not
      * request the signed NCT URL directly with a localhost Referer.
      */
-    public function stream(string $url, ?string $range = null, string $accept = 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8')
+    public function stream(string $url, ?string $range = null, string $accept = 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8', bool $followRedirects = true)
     {
         $request = $this->request()
-            ->withOptions(['stream' => true])
+            ->withOptions(['stream' => true, 'allow_redirects' => $followRedirects])
             ->withHeaders(['Accept' => $accept]);
 
         if (filled($range)) {
@@ -665,7 +666,11 @@ class NhacCuaTuiClient
 
     private function downloadSyncedLyrics(string $url): ?string
     {
-        $response = $this->request()->get($url);
+        if (! PublicUrl::isSafe($url)) {
+            return null;
+        }
+
+        $response = $this->request()->withOptions(['allow_redirects' => PublicUrl::redirectOptions()])->get($url);
         if ($response->failed()) {
             return null;
         }

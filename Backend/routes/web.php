@@ -46,6 +46,10 @@ Route::prefix('auth')->name('social.')->middleware('throttle:10,1')->group(funct
 });
 
 Route::prefix('admin')->name('admin.')->middleware('admin.timing')->group(function () {
+    // Opening the logout address as a page (typed, bookmarked, a restored tab) signs nobody out: signing out only
+    // happens through the button's POST. Send the visitor on instead of showing "405 Method Not Allowed".
+    Route::get('/logout', [AuthController::class, 'visitLogout'])->name('logout.visit');
+
     Route::middleware('guest:admin')->group(function () {
         Route::get('/login', [AuthController::class, 'create'])->name('login');
         Route::post('/login', [AuthController::class, 'store'])->middleware('throttle:5,1,admin-login:')->name('login.store');

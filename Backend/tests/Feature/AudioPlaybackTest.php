@@ -9,6 +9,7 @@ use App\Models\SongAudioFile;
 use App\Models\User;
 use App\Models\UserApiToken;
 use App\Services\Music\NhacCuaTuiClient;
+use App\Support\MediaToken;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
@@ -95,6 +96,49 @@ class AudioPlaybackTest extends TestCase
         $client->shouldReceive('stream')->once()->with('https://audio.example.test/new.mp3', 'bytes=0-3')->andReturn($this->chunk());
 
         $this->withHeader('Range', 'bytes=0-3')->get('/api/v1/songs/playback-test/audio')->assertStatus(206)->assertStreamedContent('test');
+    }
+
+    /** A 320-byte "320 second" file, so one byte is one second; honours Range like the real source. */
+    private function hotSong(): void
+    {
+        $this->seedAudio(['refreshed_at' => now(), 'duration_seconds' => 320]);
+        Song::query()->where('slug', 'playback-test')->first()->forceFill(['is_hot' => 1])->save();
+        $file = str_repeat('a', 320);
+        $this->mock(NhacCuaTuiClient::class, function ($client) use ($file): void {
+            $client->shouldReceive('getSong')->andReturn(['streamUrl' => 'https://audio.example.test/old.mp3', 'trackTimeMillis' => 320000]);
+            $client->shouldReceive('stream')->andReturnUsing(function (string $url, ?string $range = null) use ($file): Response {
+                preg_match('/bytes=(\d+)-(\d*)/', (string) $range, $m);
+                $start = (int) ($m[1] ?? 0);
+                $end = ($m[2] ?? '') === '' ? strlen($file) - 1 : min((int) $m[2], strlen($file) - 1);
+                $headers = ['Content-Type' => 'audio/mpeg', 'Content-Range' => "bytes {$start}-{$end}/".strlen($file)];
+
+                return new Response(new PsrResponse(206, $headers, substr($file, $start, $end - $start + 1)));
+            });
+        });
+    }
+
+    public function test_hot_song_sends_only_the_opening_without_vip(): void
+    {
+        $this->hotSong();
+
+        foreach (['/api/v1/songs/playback-test/audio', '/api/v1/songs/external/Abcd1234/audio'] as $url) {
+            $response = $this->get($url)->assertOk()->assertHeader('Content-Length', '32');
+            $this->assertSame(32, strlen($response->streamedContent()));
+            $this->withHeader('Range', 'bytes=10-')->get($url)->assertStatus(206)->assertHeader('Content-Range', 'bytes 10-31/32');
+            $this->withHeader('Range', 'bytes=100-')->get($url)->assertStatus(416);
+            $this->flushHeaders();
+            $this->getJson($url.'?download=1')->assertForbidden();
+        }
+    }
+
+    public function test_hot_song_is_sent_in_full_to_vip(): void
+    {
+        $this->hotSong();
+        $user = User::query()->create(['name' => 'Vip', 'email' => 'vip@example.test', 'status' => 'active', 'is_premium' => 1]);
+
+        $response = $this->get('/api/v1/songs/playback-test/audio?media_token='.MediaToken::issue($user)['token']);
+
+        $this->assertSame(320, strlen($response->streamedContent()));
     }
 
     public function test_vip_denial_happens_before_any_upstream_lookup(): void

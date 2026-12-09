@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Api\Concerns\BuildsHomeFeeds;
+use App\Http\Controllers\Api\Concerns\RecordsEngagement;
+use App\Http\Controllers\Api\Concerns\SearchesCatalog;
 use App\Http\Controllers\Controller;
 use App\Models\Admin;
 use App\Models\Album;
@@ -9,10 +12,10 @@ use App\Models\AlbumFavorite;
 use App\Models\AlbumShare;
 use App\Models\Artist;
 use App\Models\ArtistFollower;
-use App\Models\ArtistViewEvent;
 use App\Models\Banner;
 use App\Models\ChartShare;
 use App\Models\Favorite;
+use App\Models\FavoriteShare;
 use App\Models\Genre;
 use App\Models\Playlist;
 use App\Models\PlaylistFavorite;
@@ -29,6 +32,7 @@ use App\Models\Topic;
 use App\Models\TopicSong;
 use App\Models\User;
 use App\Models\VideoFavorite;
+use App\Services\Analytics\EventCounts;
 use App\Services\Music\LyricsClient;
 use App\Services\Music\NhacCuaTuiClient;
 use App\Services\Music\SongImportService;
@@ -38,13 +42,19 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
-use MongoDB\BSON\Regex;
 use MongoDB\BSON\UTCDateTime;
 use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class CatalogController extends Controller
 {
+    /** Most songs one album, genre, topic or artist page returns; the page also reports the real total. */
+    private const DETAIL_SONG_LIMIT = 500;
+
+    use BuildsHomeFeeds;
+    use RecordsEngagement;
+    use SearchesCatalog;
+
     public function __construct(
         private readonly NhacCuaTuiClient $nhaccuatui,
         private readonly LyricsClient $lyricsClient,
@@ -133,265 +143,9 @@ class CatalogController extends Controller
         return response()->json($payload);
     }
 
-    public function toggleAlbumFavorite(string $slug, Request $request): JsonResponse
-    {
-        $user = $request->user();
-        abort_unless($user, 401, 'Vui lòng đăng nhập để yêu thích album.');
-
-        $album = $this->findPublishedAlbum($slug);
-        abort_unless($album, 404, 'Không tìm thấy album.');
-
-        $albumId = (string) $album->getKey();
-        $actorId = (string) $user->getKey();
-        $favorite = AlbumFavorite::query()->where('album_id', $albumId)->where('user_id', $actorId)->first();
-
-        if ($favorite) {
-            $favorite->delete();
-            $favorited = false;
-        } else {
-            AlbumFavorite::query()->create(['album_id' => $albumId, 'user_id' => $actorId]);
-            $favorited = true;
-        }
-
-        return response()->json([
-            'favorited' => $favorited,
-            'favorites' => AlbumFavorite::query()->where('album_id', $albumId)->count(),
-        ]);
-    }
-
-    public function recordAlbumShare(string $slug, Request $request): JsonResponse
-    {
-        $album = $this->findPublishedAlbum($slug);
-        abort_unless($album, 404, 'Không tìm thấy album.');
-
-        $data = $request->validate([
-            'visitor_id' => ['nullable', 'string', 'max:120'],
-            'source' => ['nullable', 'string', 'in:facebook,copy_link,web', 'max:30'],
-        ]);
-        $albumId = (string) $album->getKey();
-        AlbumShare::query()->create([
-            'album_id' => $albumId,
-            'visitor_id' => $this->engagementActorId($request, $data['visitor_id'] ?? null),
-            'source' => $data['source'] ?? 'web',
-        ]);
-
-        return response()->json([
-            'recorded' => true,
-            'shares' => AlbumShare::query()->where('album_id', $albumId)->count(),
-        ]);
-    }
-
     public function artists(Request $request): JsonResponse
     {
         return $this->collection($request, Artist::class, ['active'], fn (Artist $artist): array => $this->artistData($artist));
-    }
-
-    public function forYouArtists(Request $request): JsonResponse
-    {
-        $requestedGenreIds = collect($request->input('genre_ids', []))
-            ->filter(fn ($id): bool => is_string($id) || is_numeric($id))
-            ->map(fn ($id): string => trim((string) $id))
-            ->filter()
-            ->unique()
-            ->take(50)
-            ->values();
-
-        if ($requestedGenreIds->isEmpty()) {
-            return response()->json(['data' => []]);
-        }
-
-        $genreIds = Genre::query()
-            ->whereIn((new Genre)->getKeyName(), $requestedGenreIds->all())
-            ->where('status', 'active')
-            ->get()
-            ->map(fn (Genre $genre): string => (string) $genre->getKey())
-            ->values();
-
-        if ($genreIds->isEmpty()) {
-            return response()->json(['data' => []]);
-        }
-
-        $linkedSongIds = SongGenre::query()
-            ->whereIn('genre_id', $genreIds->all())
-            ->pluck('song_id')
-            ->map(fn ($id): string => (string) $id)
-            ->unique()
-            ->values();
-
-        if ($linkedSongIds->isEmpty()) {
-            return response()->json(['data' => []]);
-        }
-
-        $publishedSongIds = Song::query()
-            ->whereIn((new Song)->getKeyName(), $linkedSongIds->all())
-            ->where('status', 'published')
-            ->get()
-            ->map(fn (Song $song): string => (string) $song->getKey())
-            ->values();
-
-        if ($publishedSongIds->isEmpty()) {
-            return response()->json(['data' => []]);
-        }
-
-        $artistIds = SongArtist::query()
-            ->whereIn('song_id', $publishedSongIds->all())
-            ->pluck('artist_id')
-            ->map(fn ($id): string => (string) $id)
-            ->filter()
-            ->unique()
-            ->values();
-
-        if ($artistIds->isEmpty()) {
-            return response()->json(['data' => []]);
-        }
-
-        $artists = Artist::query()
-            ->whereIn('status', ['active'])
-            ->whereIn((new Artist)->getKeyName(), $artistIds->all())
-            ->orderBy('name')
-            ->get();
-
-        return response()->json([
-            'data' => $artists->map(fn (Artist $artist): array => $this->artistData($artist))->values()->all(),
-        ]);
-    }
-
-    public function forYouSong(Request $request): JsonResponse
-    {
-        $filters = $request->validate([
-            'visitor_id' => ['nullable', 'string', 'max:120'],
-        ]);
-        $requestedGenreIds = collect($request->input('genre_ids', []))
-            ->filter(fn ($id): bool => is_string($id) || is_numeric($id))
-            ->map(fn ($id): string => trim((string) $id))
-            ->filter()
-            ->unique()
-            ->take(50)
-            ->values();
-        $requestedArtistIds = collect($request->input('artist_ids', []))
-            ->filter(fn ($id): bool => is_string($id) || is_numeric($id))
-            ->map(fn ($id): string => trim((string) $id))
-            ->filter()
-            ->unique()
-            ->take(100)
-            ->values();
-
-        if ($requestedGenreIds->isEmpty() || $requestedArtistIds->isEmpty()) {
-            return response()->json(['data' => null]);
-        }
-
-        $genreIds = Genre::query()
-            ->whereIn((new Genre)->getKeyName(), $requestedGenreIds->all())
-            ->where('status', 'active')
-            ->get()
-            ->map(fn (Genre $genre): string => (string) $genre->getKey())
-            ->values();
-        if ($genreIds->isEmpty()) {
-            return response()->json(['data' => null]);
-        }
-
-        $genreSongIds = SongGenre::query()
-            ->whereIn('genre_id', $genreIds->all())
-            ->pluck('song_id')
-            ->map(fn ($id): string => (string) $id)
-            ->unique()
-            ->values();
-        if ($genreSongIds->isEmpty()) {
-            return response()->json(['data' => null]);
-        }
-
-        $publishedSongs = Song::query()
-            ->whereIn((new Song)->getKeyName(), $genreSongIds->all())
-            ->where('status', 'published')
-            ->get();
-        $publishedSongIds = $publishedSongs->map(fn (Song $song): string => (string) $song->getKey())->values();
-        if ($publishedSongIds->isEmpty()) {
-            return response()->json(['data' => null]);
-        }
-
-        $eligibleArtistIds = SongArtist::query()
-            ->whereIn('song_id', $publishedSongIds->all())
-            ->pluck('artist_id')
-            ->map(fn ($id): string => (string) $id)
-            ->filter()
-            ->unique()
-            ->values();
-        $activeArtistIds = Artist::query()
-            ->whereIn((new Artist)->getKeyName(), $eligibleArtistIds->all())
-            ->where('status', 'active')
-            ->get()
-            ->map(fn (Artist $artist): string => (string) $artist->getKey())
-            ->values();
-        $artistIds = $requestedArtistIds->intersect($activeArtistIds)->values();
-        if ($artistIds->isEmpty()) {
-            return response()->json(['data' => null]);
-        }
-
-        $artistSongIds = SongArtist::query()
-            ->whereIn('artist_id', $artistIds->all())
-            ->pluck('song_id')
-            ->map(fn ($id): string => (string) $id)
-            ->unique()
-            ->values();
-        $matchingSongIds = $publishedSongIds->intersect($artistSongIds)->values();
-        if ($matchingSongIds->isEmpty()) {
-            return response()->json(['data' => null]);
-        }
-
-        $excludedSongIds = collect($request->input('exclude_song_ids', []))
-            ->filter(fn ($id): bool => is_string($id) || is_numeric($id))
-            ->map(fn ($id): string => trim((string) $id))
-            ->filter()
-            ->values();
-        $eligibleSongIds = $matchingSongIds->reject(fn (string $id): bool => $excludedSongIds->contains($id))->values();
-        if ($eligibleSongIds->isEmpty()) {
-            $eligibleSongIds = $matchingSongIds;
-        }
-
-        $eligibleSongLookup = array_flip($eligibleSongIds->all());
-        $candidateSongs = $publishedSongs
-            ->filter(fn (Song $song): bool => isset($eligibleSongLookup[(string) $song->getKey()]))
-            ->values();
-        $candidatePayloads = collect($this->localSongsData($candidateSongs))
-            ->filter(fn (array $song): bool => filled($song['audio_url'] ?? null)
-                && (empty($song['premium_only']) || filled($song['preview_url'] ?? null)))
-            ->values();
-
-        $song = $candidatePayloads->isEmpty() ? null : $candidatePayloads->random();
-        if ($song !== null) {
-            $actorId = $request->user() ? (string) $request->user()->getKey() : null;
-            $song['is_favorite'] = $actorId !== null && Favorite::query()
-                ->where('song_id', (string) $song['id'])
-                ->where('user_id', $actorId)
-                ->exists();
-        }
-
-        return response()->json(['data' => $song]);
-    }
-
-    public function trendingArtists(): JsonResponse
-    {
-        $dateKey = now(config('app.timezone', 'Asia/Ho_Chi_Minh'))->toDateString();
-        $revision = $this->catalogContentRevision();
-        $payload = Cache::store('file')->remember('api:trending-artists:v8:'.$dateKey.':'.$revision, now()->addMinute(), function () use ($dateKey): array {
-            $data = $this->trendingArtistsForHome(50);
-
-            return [
-                'data' => $data,
-                'meta' => [
-                    'date' => $dateKey,
-                    'limit' => 50,
-                    'period_days' => 7,
-                    'ranking' => ($data[0]['ranking_source'] ?? null) === 'catalog'
-                        ? 'available_weekly_activity + followers + catalog_order'
-                        : 'weekly_plays + weekly_views',
-                    'source' => ($data[0]['ranking_source'] ?? null) === 'catalog' ? 'catalog' : 'weekly',
-                    'total' => count($data),
-                ],
-            ];
-        });
-
-        return response()->json($payload);
     }
 
     public function artist(string $slug, Request $request): JsonResponse
@@ -404,184 +158,6 @@ class CatalogController extends Controller
         $payload['data']['is_following'] = $request->user() && ArtistFollower::query()->where('artist_id', $artistId)->where('user_id', (string) $request->user()->getKey())->exists();
 
         return response()->json($payload)->header('Cache-Control', 'private, no-store');
-    }
-
-    public function recordArtistView(string $slug, Request $request): JsonResponse
-    {
-        $data = $request->validate([
-            'visitor_id' => ['nullable', 'string', 'max:120'],
-        ]);
-        $query = Artist::query()->where('status', 'active');
-        $artist = (clone $query)->where('slug', $slug)->first();
-        if (! $artist && preg_match('/^[a-f0-9]{24}$/i', $slug)) {
-            $artist = (clone $query)->find($slug);
-        }
-        abort_unless($artist, 404, 'Không tìm thấy nghệ sĩ.');
-
-        $artistId = (string) $artist->getKey();
-        $actor = $request->user()
-            ? 'user:'.$request->user()->getKey()
-            : 'visitor:'.(trim((string) ($data['visitor_id'] ?? '')) ?: $request->ip());
-        $visitorHash = hash('sha256', $actor);
-        $cacheKey = 'artist-view:'.$artistId.':'.$visitorHash;
-        // Repeated renders, refreshes and canonical redirects count as one visit.
-        if (! Cache::store('file')->add($cacheKey, true, now()->addMinutes(30))) {
-            return response()->json(['recorded' => false]);
-        }
-
-        try {
-            ArtistViewEvent::query()->create([
-                'artist_id' => $artistId,
-                'visitor_hash' => $visitorHash,
-                'viewed_at' => now(),
-            ]);
-        } catch (\Throwable $error) {
-            Cache::store('file')->forget($cacheKey);
-            throw $error;
-        }
-
-        $dateKey = now(config('app.timezone', 'Asia/Ho_Chi_Minh'))->toDateString();
-        $revision = $this->catalogContentRevision();
-        Cache::store('file')->forget('api:home-bootstrap:v21:'.$dateKey.':'.$revision);
-        Cache::store('file')->forget('api:trending-artists:v8:'.$dateKey.':'.$revision);
-
-        return response()->json(['recorded' => true]);
-    }
-
-    public function search(Request $request): JsonResponse
-    {
-        $filters = $request->validate([
-            'q' => ['required', 'string', 'max:100'],
-            'type' => ['nullable', 'in:all,song,playlist,artist,album,video,user'],
-            'page' => ['nullable', 'integer', 'min:1', 'max:1000'],
-            'limit' => ['nullable', 'integer', 'min:1', 'max:24'],
-            'suggest' => ['nullable', 'boolean'],
-        ]);
-        $term = trim($filters['q']);
-        abort_if($term === '', 422, 'Vui lòng nhập từ khóa tìm kiếm.');
-        $type = $filters['type'] ?? 'all';
-        $limit = (int) ($filters['limit'] ?? ($type === 'all' ? 6 : 24));
-        $page = (int) ($filters['page'] ?? 1);
-        $includeTotals = ! ($filters['suggest'] ?? false);
-        $cacheKey = 'api:search:v1:'.$this->catalogContentRevision().':'.hash('sha256', serialize([$term, $type, $limit, $page, $includeTotals]));
-
-        return response()->json(Cache::store('file')->remember($cacheKey, now()->addSeconds(30),
-            fn (): array => $this->searchPayload($term, $type, $limit, $page, $includeTotals)));
-    }
-
-    private function searchPayload(string $term, string $type, int $limit, int $page, bool $includeTotals): array
-    {
-        $literal = new Regex(preg_quote($term, '/'), 'i');
-        $normalized = preg_replace('/[^a-z0-9]/', '', Str::slug($term));
-        $slugPattern = new Regex($normalized !== '' ? implode('[^a-z0-9]*', str_split($normalized)) : '(?!)', 'i');
-        $matchedArtistIds = Artist::query()
-            ->where('status', 'active')
-            ->where(fn ($query) => $query->where('name', 'regex', $literal)->orWhere('slug', 'regex', $slugPattern))
-            ->pluck((new Artist)->getKeyName())
-            ->map(fn ($id): string => (string) $id)
-            ->all();
-        $songsByArtist = $matchedArtistIds === []
-            ? []
-            : SongArtist::query()->whereIn('artist_id', $matchedArtistIds)->pluck('song_id')
-                ->map(fn ($id): string => (string) $id)->all();
-        $artistMatchedSongs = array_values(array_unique($songsByArtist));
-        $relatedSongs = Song::query()->where('status', 'published')->where(function ($query) use ($literal, $slugPattern, $artistMatchedSongs): void {
-            $query->where('title', 'regex', $literal)
-                ->orWhere('slug', 'regex', $slugPattern)
-                ->orWhere('artist_name', 'regex', $literal);
-            if ($artistMatchedSongs !== []) {
-                $query->orWhereIn((new Song)->getKeyName(), $artistMatchedSongs);
-            }
-        })->orderBy('title')->take(100)->get(['_id', 'album_id']);
-        $relatedSongIds = $relatedSongs->map(fn (Song $song): string => (string) $song->getKey())->all();
-        $relatedAlbumIds = $relatedSongs->pluck('album_id')->map(fn ($id): string => (string) $id)->filter()->unique()->values()->all();
-        $relatedArtistIds = $matchedArtistIds;
-        $relatedPlaylistIds = [];
-        $relatedVideoIds = [];
-        if ($relatedSongIds !== []) {
-            $relatedArtistIds = array_values(array_unique([...$relatedArtistIds, ...SongArtist::query()->whereIn('song_id', $relatedSongIds)->pluck('artist_id')->map(fn ($id): string => (string) $id)->all()]));
-            $relatedPlaylistIds = PlaylistSong::query()->whereIn('song_id', $relatedSongIds)->pluck('playlist_id')->map(fn ($id): string => (string) $id)->unique()->values()->all();
-            $relatedVideoIds = SongVideo::query()->where('status', 'active')->whereIn('song_id', $relatedSongIds)->pluck((new SongVideo)->getKeyName())->map(fn ($id): string => (string) $id)->all();
-        }
-        $relatedIds = [
-            'song' => array_values(array_unique($artistMatchedSongs)),
-            'playlist' => $relatedPlaylistIds,
-            'artist' => $relatedArtistIds,
-            'album' => $relatedAlbumIds,
-            'video' => $relatedVideoIds,
-        ];
-        $specs = [
-            'song' => [Song::class, 'title', 'published'], 'playlist' => [Playlist::class, 'name', 'active'],
-            'artist' => [Artist::class, 'name', 'active'], 'album' => [Album::class, 'title', 'published'],
-            'video' => [SongVideo::class, 'title', 'active'], 'user' => [User::class, 'name', 'active'],
-        ];
-        $results = [];
-        $totals = [];
-        foreach ($specs as $kind => [$model, $field, $status]) {
-            if ($type !== 'all' && $type !== $kind) {
-                continue;
-            }
-            $keyName = (new $model)->getKeyName();
-            $query = $model::query()->where('status', $status)->where(function ($query) use ($field, $literal, $slugPattern, $kind, $relatedIds, $keyName): void {
-                $query->where(function ($textQuery) use ($field, $literal, $slugPattern, $kind): void {
-                    $textQuery->where($field, 'regex', $literal)->orWhere($kind === 'user' ? 'username' : 'slug', 'regex', $slugPattern);
-                    if ($kind === 'song') {
-                        $textQuery->orWhere('artist_name', 'regex', $literal);
-                    }
-                });
-                if (! empty($relatedIds[$kind] ?? [])) {
-                    $query->orWhereIn($keyName, $relatedIds[$kind]);
-                }
-            });
-            if ($kind === 'playlist') {
-                $query->where('visibility', 'public');
-            }
-            if ($includeTotals) {
-                $totals[$kind] = (clone $query)->count();
-            }
-            $items = $query->orderBy($field)->skip(($page - 1) * $limit)->take($limit)->get();
-            $results[$kind] = match ($kind) {
-                'song' => $this->localSongsData($items),
-                'playlist', 'album', 'artist' => $this->searchCollectionData($kind, $items),
-                'video' => $items->map(fn (SongVideo $item): array => $this->videoData($item))->all(),
-                'user' => $items->map(fn (User $item): array => FollowController::userSummary($item))->all(),
-            };
-        }
-
-        return ['data' => $results, 'meta' => ['query' => $term, 'type' => $type, 'page' => $page, 'per_page' => $limit, 'totals' => $totals]];
-    }
-
-    private function searchCollectionData(string $kind, Collection $items): array
-    {
-        if ($items->isEmpty()) {
-            return [];
-        }
-
-        $ids = $items->map(fn ($item): string => (string) $item->getKey())->all();
-        if ($kind === 'playlist') {
-            $artists = $this->playlistArtistsForCollection($items);
-            $counts = PlaylistSong::query()->whereIn('playlist_id', $ids)->get(['playlist_id'])
-                ->countBy(fn (PlaylistSong $link): string => (string) $link->playlist_id);
-
-            return $items->map(fn (Playlist $item): array => $this->playlistData($item, false,
-                $artists[(string) $item->getKey()] ?? [], $counts[(string) $item->getKey()] ?? 0))->all();
-        }
-
-        if ($kind === 'album') {
-            $artists = Artist::query()->whereIn((new Artist)->getKeyName(), $items->pluck('artist_id')->filter()->unique()->values()->all())
-                ->get()->keyBy(fn (Artist $artist): string => (string) $artist->getKey())->all();
-            $counts = Song::query()->whereIn('album_id', $ids)->get(['album_id'])
-                ->countBy(fn (Song $song): string => (string) $song->album_id)->all();
-
-            return $items->map(fn (Album $item): array => $this->albumData($item, false, $artists, $counts))->all();
-        }
-
-        $counts = ArtistFollower::query()->whereIn('artist_id', $ids)->get(['artist_id'])
-            ->countBy(fn (ArtistFollower $follower): string => (string) $follower->artist_id);
-
-        return $items->map(fn (Artist $item): array => $this->artistData($item) + [
-            'followers_count' => $counts[(string) $item->getKey()] ?? 0,
-        ])->all();
     }
 
     public function playlists(Request $request): JsonResponse
@@ -681,61 +257,6 @@ class CatalogController extends Controller
         return response()->json(['data' => $data]);
     }
 
-    public function togglePlaylistFavorite(string $slug, Request $request): JsonResponse
-    {
-        $user = $request->user();
-        abort_unless($user, 401, 'Vui lòng đăng nhập để yêu thích playlist.');
-
-        $playlist = $this->findPublicPlaylist($slug);
-        abort_unless($playlist, 404, 'Không tìm thấy playlist.');
-
-        $playlistId = (string) $playlist->getKey();
-        $actorId = (string) $user->getKey();
-        $favorite = PlaylistFavorite::query()
-            ->where('playlist_id', $playlistId)
-            ->where('user_id', $actorId)
-            ->first();
-
-        if ($favorite) {
-            $favorite->delete();
-            $favorited = false;
-        } else {
-            PlaylistFavorite::query()->create([
-                'playlist_id' => $playlistId,
-                'user_id' => $actorId,
-            ]);
-            $favorited = true;
-        }
-
-        return response()->json([
-            'favorited' => $favorited,
-            'favorites' => PlaylistFavorite::query()->where('playlist_id', $playlistId)->count(),
-        ]);
-    }
-
-    public function recordPlaylistShare(string $slug, Request $request): JsonResponse
-    {
-        $playlist = $this->findPublicPlaylist($slug);
-        abort_unless($playlist, 404, 'Không tìm thấy playlist.');
-
-        $data = $request->validate([
-            'visitor_id' => ['nullable', 'string', 'max:120'],
-            'source' => ['nullable', 'string', 'in:facebook,copy_link', 'max:30'],
-        ]);
-        $playlistId = (string) $playlist->getKey();
-
-        PlaylistShare::query()->create([
-            'playlist_id' => $playlistId,
-            'visitor_id' => $this->engagementActorId($request, $data['visitor_id'] ?? null),
-            'source' => $data['source'] ?? 'copy_link',
-        ]);
-
-        return response()->json([
-            'recorded' => true,
-            'shares' => PlaylistShare::query()->where('playlist_id', $playlistId)->count(),
-        ]);
-    }
-
     public function charts(): JsonResponse
     {
         $dateKey = now(config('app.timezone', 'Asia/Ho_Chi_Minh'))->toDateString();
@@ -770,26 +291,6 @@ class CatalogController extends Controller
         ]);
     }
 
-    public function recordChartShare(string $slug, Request $request): JsonResponse
-    {
-        abort_unless(collect($this->chartDefinitions())->contains(fn (array $chart): bool => $chart['slug'] === $slug), 404, 'Không tìm thấy bảng xếp hạng.');
-
-        $data = $request->validate([
-            'visitor_id' => ['nullable', 'string', 'max:120'],
-            'source' => ['nullable', 'string', 'in:facebook,copy_link,web', 'max:30'],
-        ]);
-        ChartShare::query()->create([
-            'chart_slug' => $slug,
-            'visitor_id' => $this->engagementActorId($request, $data['visitor_id'] ?? null),
-            'source' => $data['source'] ?? 'web',
-        ]);
-
-        return response()->json([
-            'recorded' => true,
-            'shares' => ChartShare::query()->where('chart_slug', $slug)->count(),
-        ]);
-    }
-
     public function songs(Request $request): JsonResponse
     {
         try {
@@ -813,94 +314,6 @@ class CatalogController extends Controller
         }
     }
 
-    public function homeDiscovery(): JsonResponse
-    {
-        $dateKey = now(config('app.timezone', 'Asia/Ho_Chi_Minh'))->toDateString();
-        $revision = $this->catalogContentRevision();
-        $payload = Cache::store('file')->flexible('api:home-discovery:v3:'.$dateKey.':'.$revision, [60, 300], function () use ($dateKey): array {
-            // Include every published song in the discovery pool, including VIP
-            // songs and songs whose audio is still being attached by an admin.
-            // The audio endpoint is responsible for enforcing the VIP check.
-            $publishedSongs = Song::query()
-                ->where('status', 'published')
-                ->orderByDesc('release_date')
-                ->orderByDesc('created_at')
-                ->limit(500)
-                ->get();
-            $publishedSongIds = $publishedSongs->map(fn (Song $song): string => (string) $song->getKey())->values()->all();
-            $fullAudioBySong = $publishedSongIds === [] ? collect() : SongAudioFile::query()
-                ->whereIn('song_id', $publishedSongIds)
-                ->where('status', 'active')
-                ->where('file_type', 'full')
-                ->get()
-                ->keyBy(fn (SongAudioFile $audio): string => (string) $audio->song_id);
-
-            $singleCandidates = $publishedSongs
-                ->sortByDesc(fn (Song $song): int => (int) ($song->release_date?->getTimestamp() ?? $song->created_at?->getTimestamp() ?? 0))
-                ->take(50)
-                ->values();
-
-            $dayStart = now(config('app.timezone', 'Asia/Ho_Chi_Minh'))->startOfDay();
-            $playCountRows = $publishedSongIds === [] ? [] : SongPlayEvent::query()->raw(
-                fn ($collection) => $collection->aggregate([
-                    ['$match' => [
-                        'song_id' => ['$in' => $publishedSongIds],
-                        'started_at' => ['$gte' => new UTCDateTime($dayStart->getTimestampMs())],
-                    ]],
-                    ['$group' => ['_id' => '$song_id', 'plays' => ['$sum' => 1]]],
-                ], ['typeMap' => ['root' => 'array', 'document' => 'array', 'array' => 'array']])->toArray(),
-            );
-            $playCounts = collect($playCountRows)->mapWithKeys(function (array $row): array {
-                return [(string) data_get($row, '_id', '') => (int) data_get($row, 'plays', 0)];
-            });
-            $popularCandidates = $publishedSongs
-                ->sort(function (Song $left, Song $right) use ($playCounts, $dateKey): int {
-                    $leftCount = (int) $playCounts->get((string) $left->getKey(), 0);
-                    $rightCount = (int) $playCounts->get((string) $right->getKey(), 0);
-                    $countOrder = $rightCount <=> $leftCount;
-
-                    if ($countOrder !== 0) {
-                        return $countOrder;
-                    }
-
-                    return strcmp(
-                        hash('sha256', $dateKey.'|popular|'.(string) $left->getKey()),
-                        hash('sha256', $dateKey.'|popular|'.(string) $right->getKey()),
-                    );
-                })
-                ->take(50)
-                ->values();
-            $discoverySongs = $singleCandidates->concat($popularCandidates)->unique(fn (Song $song): string => (string) $song->getKey())->values();
-            $artistCredits = $this->songArtistsForCollection($discoverySongs);
-            $songData = fn (Song $song): array => $this->compactSongData(
-                $song,
-                $fullAudioBySong->get((string) $song->getKey()),
-                $artistCredits[(string) $song->getKey()] ?? [],
-            );
-
-            return [
-                'data' => [
-                    'single_new_releases' => $this->dailySongOrder($singleCandidates, $dateKey.'|single')
-                        ->take(15)
-                        ->map($songData)
-                        ->values()
-                        ->all(),
-                    'popular_songs' => $this->dailySongOrder($popularCandidates, $dateKey.'|popular')
-                        ->take(15)
-                        ->map($songData)
-                        ->values()
-                        ->all(),
-                ],
-                'meta' => [
-                    'date' => $dateKey,
-                    'refresh_minutes' => 1,
-                ],
-            ];
-        });
-
-        return response()->json($payload);
-    }
-
     /**
      * Return all data needed by the Home page in one request.
      *
@@ -908,307 +321,12 @@ class CatalogController extends Controller
      * but combining them here prevents the local PHP server from serialising six
      * independent browser requests during the initial Home render.
      */
-    public function homeBootstrap(): JsonResponse
-    {
-        $dateKey = now(config('app.timezone', 'Asia/Ho_Chi_Minh'))->toDateString();
-        $revision = $this->catalogContentRevision();
-        $payload = Cache::store('file')->flexible('api:home-bootstrap:v21:'.$dateKey.':'.$revision, [60, 300], function () use ($dateKey): array {
-            $banners = $this->responsePayload($this->banners(Request::create('/api/v1/banners', 'GET', [
-                'daily' => 1,
-                'limit' => 5,
-            ])));
-            $charts = $this->responsePayload($this->charts());
-            $topics = $this->responsePayload($this->topics(Request::create('/api/v1/topics', 'GET', [
-                'per_page' => 12,
-            ])));
-            $genres = $this->responsePayload($this->genres(Request::create('/api/v1/genres', 'GET', [
-                'per_page' => 12,
-            ])));
-            $albums = $this->responsePayload($this->albums(Request::create('/api/v1/albums', 'GET', [
-                'per_page' => 12,
-            ])));
-            $playlists = $this->responsePayload($this->playlists(Request::create('/api/v1/playlists', 'GET', [
-                'per_page' => 12,
-            ])));
-            $discovery = $this->responsePayload($this->homeDiscovery());
-            $trending = $this->responsePayload($this->trendingArtists());
-
-            return [
-                'data' => [
-                    'banners' => data_get($banners, 'data', []),
-                    'charts' => data_get($charts, 'data', []),
-                    'topics' => data_get($topics, 'data', []),
-                    'genres' => data_get($genres, 'data', []),
-                    'albums' => data_get($albums, 'data', []),
-                    'playlists' => data_get($playlists, 'data', []),
-                    'discovery' => data_get($discovery, 'data', [
-                        'single_new_releases' => [],
-                        'popular_songs' => [],
-                    ]),
-                    'trending_artists' => array_slice(data_get($trending, 'data', []), 0, 8),
-                ],
-                'meta' => [
-                    'date' => $dateKey,
-                    'refresh_minutes' => 1,
-                ],
-            ];
-        });
-
-        return response()->json($payload);
-    }
 
     /**
      * Rank artists with both plays and profile visits in the last seven days.
      *
      * @return array<int, array<string, mixed>>
      */
-    private function trendingArtistsForHome(int $limit = 4): array
-    {
-        $artists = Artist::query()
-            ->where('status', 'active')
-            ->orderBy('sort_order')
-            ->orderByDesc('created_at')
-            ->get();
-
-        if ($artists->isEmpty()) {
-            return [];
-        }
-
-        $artistById = $artists->keyBy(fn (Artist $artist): string => (string) $artist->getKey());
-        $artistByName = $artists->keyBy(fn (Artist $artist): string => mb_strtolower(trim((string) $artist->name)));
-        $weekEnd = now(config('app.timezone', 'Asia/Ho_Chi_Minh'));
-        $weekStart = $weekEnd->copy()->subDays(7);
-        $dateRange = [
-            '$gte' => new UTCDateTime($weekStart->getTimestampMs()),
-            '$lte' => new UTCDateTime($weekEnd->getTimestampMs()),
-        ];
-        $weeklyViewRows = ArtistViewEvent::query()->raw(
-            fn ($collection) => $collection->aggregate([
-                ['$match' => ['viewed_at' => $dateRange]],
-                ['$group' => ['_id' => '$artist_id', 'views' => ['$sum' => 1]]],
-            ], ['typeMap' => ['root' => 'array', 'document' => 'array', 'array' => 'array']])->toArray(),
-        );
-        $weeklyArtistViews = collect($weeklyViewRows)->mapWithKeys(
-            fn ($row): array => [(string) data_get($row, '_id', '') => (int) data_get($row, 'views', 0)],
-        );
-        $weeklyPlayRows = SongPlayEvent::query()->raw(
-            fn ($collection) => $collection->aggregate([
-                ['$match' => ['started_at' => $dateRange]],
-                ['$group' => ['_id' => '$song_id', 'plays' => ['$sum' => 1]]],
-            ], ['typeMap' => ['root' => 'array', 'document' => 'array', 'array' => 'array']])->toArray(),
-        );
-        $weeklySongPlays = collect($weeklyPlayRows)->mapWithKeys(function ($row): array {
-            return [(string) data_get($row, '_id', '') => (int) data_get($row, 'plays', 0)];
-        });
-        $songIds = $weeklySongPlays->keys()->filter()->values()->all();
-        $songs = $songIds === []
-            ? collect()
-            : Song::query()
-                ->whereIn((new Song)->getKeyName(), $songIds)
-                ->where('status', 'published')
-                ->with(['createdByAdmin', 'createdByArtist'])
-                ->get();
-        $artistCredits = $this->songArtistsForCollection($songs);
-        $weeklyArtistPlays = [];
-        $songsByArtist = [];
-
-        foreach ($songs as $song) {
-            $songId = (string) $song->getKey();
-            $songPlays = (int) $weeklySongPlays->get($songId, 0);
-            $artistIds = collect($artistCredits[$songId] ?? [])
-                ->pluck('id')
-                ->map(fn ($artistId): string => (string) $artistId)
-                ->filter(fn (string $artistId): bool => $artistById->has($artistId))
-                ->values();
-
-            if ($artistIds->isEmpty()) {
-                // Legacy/manual songs may not have pivot credits. Only resolve an exact
-                // single-name match; never infer multiple artists from a display string
-                // or treat the uploader as a performer.
-                $artistName = mb_strtolower(trim((string) ($song->artist_name ?? '')));
-                $artist = $artistName !== '' ? $artistByName->get($artistName) : null;
-                if ($artist) {
-                    $artistIds->push((string) $artist->getKey());
-                }
-            }
-
-            foreach ($artistIds->unique()->all() as $artistId) {
-                $weeklyArtistPlays[$artistId] = ($weeklyArtistPlays[$artistId] ?? 0) + $songPlays;
-                $songsByArtist[$artistId][] = ['song' => $song, 'weekly_plays' => $songPlays];
-            }
-        }
-
-        $rankedArtists = $artists
-            ->filter(fn (Artist $artist): bool => ($weeklyArtistPlays[(string) $artist->getKey()] ?? 0) > 0
-                && $weeklyArtistViews->get((string) $artist->getKey(), 0) > 0)
-            ->sort(function (Artist $left, Artist $right) use ($weeklyArtistPlays, $weeklyArtistViews): int {
-                $leftScore = ($weeklyArtistPlays[(string) $left->getKey()] ?? 0) + $weeklyArtistViews->get((string) $left->getKey(), 0);
-                $rightScore = ($weeklyArtistPlays[(string) $right->getKey()] ?? 0) + $weeklyArtistViews->get((string) $right->getKey(), 0);
-                if ($leftScore !== $rightScore) {
-                    return $rightScore <=> $leftScore;
-                }
-                $playOrder = ($weeklyArtistPlays[(string) $right->getKey()] ?? 0) <=> ($weeklyArtistPlays[(string) $left->getKey()] ?? 0);
-                if ($playOrder !== 0) {
-                    return $playOrder;
-                }
-
-                $sortOrder = ((int) ($left->sort_order ?? 0)) <=> ((int) ($right->sort_order ?? 0));
-
-                return $sortOrder !== 0 ? $sortOrder : strcmp(mb_strtolower((string) $left->name), mb_strtolower((string) $right->name));
-            })
-            ->values();
-        $catalogFallback = $rankedArtists->isEmpty();
-        $fallbackFollowerCounts = collect();
-        if ($catalogFallback) {
-            // New installations have no seven-day listening/profile events yet.
-            // Show real catalog artists with published, correctly credited songs
-            // until weekly activity exists; never manufacture sample records.
-            $catalogSongs = Song::query()
-                ->where('status', 'published')
-                ->orderByDesc('release_date')
-                ->orderByDesc('created_at')
-                ->limit(500)
-                ->with(['createdByAdmin', 'createdByArtist'])
-                ->get();
-            $artistCredits = $this->songArtistsForCollection($catalogSongs);
-            $songsByArtist = [];
-
-            foreach ($catalogSongs as $song) {
-                $songId = (string) $song->getKey();
-                $artistIds = collect($artistCredits[$songId] ?? [])
-                    ->pluck('id')
-                    ->map(fn ($artistId): string => (string) $artistId)
-                    ->filter(fn (string $artistId): bool => $artistById->has($artistId))
-                    ->values();
-
-                if ($artistIds->isEmpty()) {
-                    $artistName = mb_strtolower(trim((string) ($song->artist_name ?? '')));
-                    $artist = $artistName !== '' ? $artistByName->get($artistName) : null;
-                    if ($artist) {
-                        $artistIds->push((string) $artist->getKey());
-                    }
-                }
-
-                foreach ($artistIds->unique()->all() as $artistId) {
-                    $songsByArtist[$artistId][] = ['song' => $song, 'weekly_plays' => (int) $weeklySongPlays->get($songId, 0)];
-                }
-            }
-
-            $candidateArtistIds = array_keys($songsByArtist);
-            $fallbackFollowerRows = $candidateArtistIds === [] ? [] : ArtistFollower::query()->raw(
-                fn ($collection) => $collection->aggregate([
-                    ['$match' => ['artist_id' => ['$in' => $candidateArtistIds]]],
-                    ['$group' => ['_id' => '$artist_id', 'count' => ['$sum' => 1]]],
-                ], ['typeMap' => ['root' => 'array', 'document' => 'array', 'array' => 'array']])->toArray(),
-            );
-            $fallbackFollowerCounts = collect($fallbackFollowerRows)->mapWithKeys(
-                fn ($row): array => [(string) data_get($row, '_id', '') => (int) data_get($row, 'count', 0)],
-            );
-            $rankedArtists = $artists
-                ->filter(fn (Artist $artist): bool => isset($songsByArtist[(string) $artist->getKey()]))
-                ->sort(function (Artist $left, Artist $right) use ($weeklyArtistPlays, $weeklyArtistViews, $fallbackFollowerCounts): int {
-                    $leftId = (string) $left->getKey();
-                    $rightId = (string) $right->getKey();
-                    $leftActivity = ($weeklyArtistPlays[$leftId] ?? 0) + $weeklyArtistViews->get($leftId, 0);
-                    $rightActivity = ($weeklyArtistPlays[$rightId] ?? 0) + $weeklyArtistViews->get($rightId, 0);
-                    if ($leftActivity !== $rightActivity) {
-                        return $rightActivity <=> $leftActivity;
-                    }
-
-                    $followerOrder = $fallbackFollowerCounts->get($rightId, 0) <=> $fallbackFollowerCounts->get($leftId, 0);
-
-                    return $followerOrder !== 0 ? $followerOrder : ((int) ($left->sort_order ?? 0) <=> (int) ($right->sort_order ?? 0));
-                })
-                ->values();
-        }
-        $limit = min(max($limit, 1), 50);
-
-        // Collaborations can rank for multiple artists, but show each featured song
-        // only once. Later artists receive their next-best distinct song when available.
-        $usedFeaturedSongIds = [];
-        $topSongs = [];
-        foreach ($rankedArtists as $artist) {
-            if (count($topSongs) >= $limit) {
-                break;
-            }
-            $artistId = (string) $artist->getKey();
-            $candidates = $songsByArtist[$artistId] ?? [];
-            usort($candidates, function (array $left, array $right) use ($catalogFallback): int {
-                $playOrder = $right['weekly_plays'] <=> $left['weekly_plays'];
-                if ($playOrder !== 0) {
-                    return $playOrder;
-                }
-                if ($catalogFallback) {
-                    $leftDate = (int) ($left['song']->release_date?->getTimestamp() ?? $left['song']->created_at?->getTimestamp() ?? 0);
-                    $rightDate = (int) ($right['song']->release_date?->getTimestamp() ?? $right['song']->created_at?->getTimestamp() ?? 0);
-                    if ($leftDate !== $rightDate) {
-                        return $rightDate <=> $leftDate;
-                    }
-                }
-
-                $titleOrder = strcmp((string) $left['song']->title, (string) $right['song']->title);
-
-                return $titleOrder !== 0
-                    ? $titleOrder
-                    : strcmp((string) $left['song']->getKey(), (string) $right['song']->getKey());
-            });
-
-            foreach ($candidates as $candidate) {
-                /** @var Song $song */
-                $song = $candidate['song'];
-                $songId = (string) $song->getKey();
-                if (isset($usedFeaturedSongIds[$songId])) {
-                    continue;
-                }
-
-                $usedFeaturedSongIds[$songId] = true;
-                $topSongs[$artistId] = [
-                    'id' => $songId,
-                    'slug' => $song->slug,
-                    'title' => $song->title,
-                    'cover_url' => $song->cover_url,
-                    'publisher' => $song->createdByAdmin?->name ?: $song->createdByArtist?->name ?: 'Melodify',
-                    'artist' => $artistCredits[$songId][0] ?? null,
-                    'artists' => $artistCredits[$songId] ?? [],
-                    'weekly_plays' => (int) $candidate['weekly_plays'],
-                ];
-                break;
-            }
-        }
-
-        $rankedArtists = $rankedArtists
-            ->filter(fn (Artist $artist): bool => isset($topSongs[(string) $artist->getKey()]))
-            ->values();
-        $rankedArtistIds = $rankedArtists->map(fn (Artist $artist): string => (string) $artist->getKey())->values()->all();
-        $followerRows = $catalogFallback || $rankedArtistIds === [] ? [] : ArtistFollower::query()->raw(
-            fn ($collection) => $collection->aggregate([
-                ['$match' => ['artist_id' => ['$in' => $rankedArtistIds]]],
-                ['$group' => ['_id' => '$artist_id', 'count' => ['$sum' => 1]]],
-            ], ['typeMap' => ['root' => 'array', 'document' => 'array', 'array' => 'array']])->toArray(),
-        );
-        $followerCounts = $catalogFallback ? $fallbackFollowerCounts : collect($followerRows)->mapWithKeys(function ($row): array {
-            return [
-                (string) data_get($row, '_id', '') => (int) data_get($row, 'count', 0),
-            ];
-        });
-
-        return $rankedArtists
-            ->map(function (Artist $artist) use ($weeklyArtistPlays, $weeklyArtistViews, $topSongs, $followerCounts, $catalogFallback): array {
-                $artistId = (string) $artist->getKey();
-
-                return $this->artistData($artist) + [
-                    'followers_count' => (int) $followerCounts->get($artistId, 0),
-                    'weekly_plays' => (int) ($weeklyArtistPlays[$artistId] ?? 0),
-                    'weekly_views' => (int) $weeklyArtistViews->get($artistId, 0),
-                    'trending_score' => (int) ($weeklyArtistPlays[$artistId] ?? 0) + (int) $weeklyArtistViews->get($artistId, 0),
-                    'ranking_source' => $catalogFallback ? 'catalog' : 'weekly',
-                    'featured_song' => $topSongs[$artistId],
-                ];
-            })
-            ->values()
-            ->all();
-    }
-
     public function videos(Request $request): JsonResponse
     {
         $perPage = min(max($request->integer('per_page', 20), 1), 50);
@@ -1240,7 +358,7 @@ class CatalogController extends Controller
                 'per_page' => $items->perPage(),
                 'total' => $items->total(),
             ],
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function video(string $slug, Request $request): JsonResponse
@@ -1261,74 +379,6 @@ class CatalogController extends Controller
 
         return response()->json(['data' => $this->videoData($video, $videoStats[(string) $video->getKey()] ?? [])])
             ->header('Cache-Control', 'private, no-store');
-    }
-
-    public function recordVideoView(string $slug, Request $request): JsonResponse
-    {
-        $data = $request->validate([
-            'visitor_id' => ['nullable', 'string', 'max:120'],
-        ]);
-        $video = $this->activeVideoByIdentifier($slug);
-        abort_unless($video, 404, 'Không tìm thấy video.');
-
-        $actorId = $this->engagementActorId($request, $data['visitor_id'] ?? null);
-        $cacheKey = 'video-view:'.(string) $video->getKey().':'.hash('sha256', $actorId);
-        if (! Cache::store('file')->add($cacheKey, true, now()->addMinutes(30))) {
-            return response()->json(['recorded' => false, 'views' => (int) ($video->view_count ?? 0)]);
-        }
-
-        try {
-            $video->increment('view_count');
-        } catch (\Throwable $exception) {
-            Cache::store('file')->forget($cacheKey);
-            throw $exception;
-        }
-
-        return response()->json(['recorded' => true, 'views' => (int) ($video->fresh()?->view_count ?? 0)]);
-    }
-
-    public function toggleVideoFavorite(string $slug, Request $request): JsonResponse
-    {
-        $user = $request->user();
-        abort_unless($user, 401, 'Vui lòng đăng nhập để yêu thích video.');
-
-        $data = $request->validate([
-            'favorited' => ['sometimes', 'boolean'],
-        ]);
-        $video = $this->activeVideoByIdentifier($slug);
-        abort_unless($video, 404, 'Không tìm thấy video.');
-
-        $videoId = (string) $video->getKey();
-        $actorId = (string) $user->getKey();
-        $favorite = VideoFavorite::query()->where('video_id', $videoId)->where('actor_id', $actorId)->first();
-        $favorited = array_key_exists('favorited', $data) ? (bool) $data['favorited'] : ! $favorite;
-
-        if ($favorited && ! $favorite) {
-            VideoFavorite::query()->firstOrCreate(['video_id' => $videoId, 'actor_id' => $actorId]);
-        } elseif (! $favorited && $favorite) {
-            $favorite->delete();
-        }
-
-        $favorites = VideoFavorite::query()->where('video_id', $videoId)->count();
-        $video->forceFill(['favorite_count' => $favorites])->save();
-
-        return response()->json(['favorited' => $favorited, 'favorites' => $favorites]);
-    }
-
-    public function recordVideoShare(string $slug, Request $request): JsonResponse
-    {
-        $data = $request->validate([
-            'visitor_id' => ['nullable', 'string', 'max:120'],
-            'source' => ['nullable', 'in:web,copy_link,facebook'],
-        ]);
-        $video = $this->activeVideoByIdentifier($slug);
-        abort_unless($video, 404, 'Không tìm thấy video.');
-        $video->increment('share_count');
-
-        return response()->json([
-            'recorded' => true,
-            'shares' => (int) ($video->fresh()?->share_count ?? 0),
-        ]);
     }
 
     public function popularSongs(Request $request): JsonResponse
@@ -1405,131 +455,11 @@ class CatalogController extends Controller
         ]);
     }
 
-    public function recordSongView(string $slug, Request $request): JsonResponse
+    /** The account's favorite song ids in the order it arranged them (newest first until it does). */
+    private function orderedFavoriteSongIds(string $userId): Collection
     {
-        $song = $this->localSongById($slug);
-
-        abort_unless($song, 404, 'Bài hát chưa được lưu trong kho nhạc.');
-
-        $data = $request->validate([
-            'visitor_id' => ['nullable', 'string', 'max:120'],
-            'source' => ['nullable', 'string', 'max:30'],
-        ]);
-        $visitorId = trim((string) ($data['visitor_id'] ?? ''));
-        $visitorId = $visitorId !== '' ? $visitorId : hash('sha256', (string) $request->ip());
-        $songId = (string) $song->getKey();
-        $actor = $request->user()?->getKey() ? 'user:'.$request->user()->getKey() : 'visitor:'.$visitorId;
-        // A replay within a few seconds is the same listen; this stops spam from inflating charts.
-        $isNewListen = Cache::store('file')->add('song-view:'.$songId.':'.hash('sha256', $actor), true, now()->addSeconds(20));
-        if ($isNewListen) {
-            SongPlayEvent::query()->create([
-                'user_id' => $request->user()?->getKey() ? (string) $request->user()->getKey() : null,
-                'song_id' => $songId,
-                'visitor_id' => $visitorId,
-                'source' => $data['source'] ?? 'web',
-                'started_at' => now(),
-                'completed' => false,
-            ]);
-        }
-
-        // Rollups refresh after one minute. Invalidating on every play
-        // defeats caching for every visitor while music is being played.
-
-        return response()->json([
-            'recorded' => $isNewListen,
-            'views' => $this->songViewCount($song),
-        ]);
-    }
-
-    public function toggleSongFavorite(string $slug, Request $request): JsonResponse
-    {
-        $user = $request->user();
-        abort_unless($user, 401, 'Vui lòng đăng nhập để yêu thích bài hát.');
-
-        $song = $this->localSongById($slug);
-
-        abort_unless($song, 404, 'Bài hát chưa được lưu trong kho nhạc.');
-
-        $data = $request->validate([
-            'favorited' => ['sometimes', 'boolean'],
-        ]);
-        $actorId = (string) $user->getKey();
-        $favorite = Favorite::query()
-            ->where('user_id', $actorId)
-            ->where('song_id', (string) $song->getKey())
-            ->first();
-
-        if (array_key_exists('favorited', $data)) {
-            $favorited = (bool) $data['favorited'];
-            if ($favorited && ! $favorite) {
-                Favorite::query()->create([
-                    'user_id' => $actorId,
-                    'song_id' => (string) $song->getKey(),
-                ]);
-            } elseif (! $favorited && $favorite) {
-                $favorite->delete();
-            }
-        } elseif ($favorite) {
-            $favorite->delete();
-            $favorited = false;
-        } else {
-            Favorite::query()->create([
-                'user_id' => $actorId,
-                'song_id' => (string) $song->getKey(),
-            ]);
-            $favorited = true;
-        }
-
-        $this->forgetSongDetailCache($song, $slug);
-
-        return response()->json([
-            'favorited' => $favorited,
-            'favorites' => $this->songFavoriteCount($song),
-        ]);
-    }
-
-    public function reorderFavoriteSongs(Request $request): JsonResponse
-    {
-        $user = $request->user();
-        abort_unless($user, 401, 'Vui lòng đăng nhập để sắp xếp bài hát yêu thích.');
-
-        $data = $request->validate([
-            'song_ids' => ['required', 'array', 'max:500'],
-            'song_ids.*' => ['required', 'string', 'distinct', 'max:120'],
-        ]);
-        $actorId = (string) $user->getKey();
-        $requestedIds = collect($data['song_ids'])->map(fn ($songId): string => (string) $songId)->values();
-        $existingIds = Favorite::query()
-            ->where('user_id', $actorId)
-            ->get(['song_id'])
-            ->map(fn (Favorite $favorite): string => (string) $favorite->song_id)
-            ->filter()
-            ->unique()
-            ->values();
-
-        if ($requestedIds->count() !== $existingIds->count()
-            || $requestedIds->sort()->values()->all() !== $existingIds->sort()->values()->all()) {
-            abort(422, 'Danh sách bài hát yêu thích đã thay đổi. Hãy tải lại trang rồi thử lại.');
-        }
-
-        foreach ($requestedIds as $position => $songId) {
-            Favorite::query()
-                ->where('user_id', $actorId)
-                ->where('song_id', $songId)
-                ->update(['sort_order' => $position]);
-        }
-
-        return response()->json(['ordered' => true]);
-    }
-
-    public function favoriteSongs(Request $request): JsonResponse
-    {
-        $user = $request->user();
-        abort_unless($user, 401, 'Vui lòng đăng nhập để xem bài hát yêu thích.');
-
-        $actorId = (string) $user->getKey();
         $favorites = Favorite::query()
-            ->where('user_id', $actorId)
+            ->where('user_id', $userId)
             ->get(['song_id', 'sort_order', 'created_at']);
         $hasCustomOrder = $favorites->contains(fn (Favorite $favorite): bool => $favorite->getAttribute('sort_order') !== null);
         if ($hasCustomOrder) {
@@ -1543,12 +473,44 @@ class CatalogController extends Controller
         } else {
             $favorites = $favorites->sortByDesc('created_at');
         }
-        $songIds = $favorites
+
+        return $favorites
             ->pluck('song_id')
             ->map(fn ($songId): string => (string) $songId)
             ->filter()
             ->unique()
             ->values();
+    }
+
+    /** What a person holding a favorites share link sees: public songs only, nothing about the viewer's own library. */
+    public function sharedFavorites(string $token): JsonResponse
+    {
+        $share = FavoriteShare::query()->where('token', $token)->first();
+        $owner = $share ? User::query()->where('status', 'active')->find($share->user_id) : null;
+        abort_unless($owner, 404, 'Liên kết chia sẻ không còn tồn tại.');
+
+        $songIds = $this->orderedFavoriteSongIds((string) $owner->getKey())->take(self::DETAIL_SONG_LIMIT);
+        $songsById = $songIds->isEmpty() ? collect() : Song::query()
+            ->whereIn((new Song)->getKeyName(), $songIds->all())
+            ->whereIn('status', ['published', 'draft'])
+            ->get()
+            ->keyBy(fn (Song $song): string => (string) $song->getKey());
+        $ordered = $songIds->map(fn (string $songId): ?Song => $songsById->get($songId))->filter()->values();
+
+        return response()->json([
+            'data' => [
+                'owner' => ['name' => (string) ($owner->name ?: $owner->username ?: 'Người dùng Melodify'), 'avatar_url' => $owner->avatar_url],
+                'songs' => $this->localSongsData($ordered),
+            ],
+        ])->header('Cache-Control', 'no-store');
+    }
+
+    public function favoriteSongs(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user, 401, 'Vui lòng đăng nhập để xem bài hát yêu thích.');
+
+        $songIds = $this->orderedFavoriteSongIds((string) $user->getKey());
 
         if ($songIds->isEmpty()) {
             return response()->json(['data' => [], 'meta' => ['total' => 0]]);
@@ -1566,11 +528,10 @@ class CatalogController extends Controller
             return response()->json(['data' => [], 'meta' => ['total' => 0]]);
         }
 
-        $favoriteCounts = Favorite::query()
-            ->whereIn('song_id', $orderedSongs->map(fn (Song $song): string => (string) $song->getKey())->all())
-            ->get(['song_id'])
-            ->groupBy(fn (Favorite $favorite): string => (string) $favorite->song_id)
-            ->map(fn (Collection $favorites): int => $favorites->count());
+        // Counted by MongoDB: a popular song can have many thousands of favorites from other accounts.
+        $favoriteCounts = collect(EventCounts::by(Favorite::class, 'song_id', match: [
+            'song_id' => ['$in' => $orderedSongs->map(fn (Song $song): string => (string) $song->getKey())->all()],
+        ]));
         $data = collect($this->localSongsData($orderedSongs))
             ->map(function (array $song) use ($favoriteCounts): array {
                 $song['is_favorite'] = true;
@@ -1583,32 +544,6 @@ class CatalogController extends Controller
         return response()->json([
             'data' => $data,
             'meta' => ['total' => $data->count()],
-        ]);
-    }
-
-    public function recordSongShare(string $slug, Request $request): JsonResponse
-    {
-        $song = $this->localSongById($slug);
-
-        abort_unless($song, 404, 'Bài hát chưa được lưu trong kho nhạc.');
-
-        $data = $request->validate([
-            'visitor_id' => ['nullable', 'string', 'max:120'],
-            'source' => ['nullable', 'string', 'max:30'],
-        ]);
-        $actorId = $this->engagementActorId($request, $data['visitor_id'] ?? null);
-
-        SongShare::query()->create([
-            'song_id' => (string) $song->getKey(),
-            'visitor_id' => $actorId,
-            'source' => $data['source'] ?? 'web',
-        ]);
-
-        $this->forgetSongDetailCache($song, $slug);
-
-        return response()->json([
-            'recorded' => true,
-            'shares' => $this->songShareCount($song),
         ]);
     }
 
@@ -1627,7 +562,7 @@ class CatalogController extends Controller
                 }
 
                 abort_unless(preg_match('/^[A-Za-z0-9]+$/', $slug), 404);
-                $track = $this->nhaccuatui->getSong($slug);
+                $track = $this->nctSong($slug);
 
                 return ['data' => $this->nctTrackData($track), '_local_song_id' => null];
             });
@@ -1666,7 +601,7 @@ class CatalogController extends Controller
 
         try {
             abort_unless(preg_match('/^[A-Za-z0-9]+$/', $slug), 404);
-            $track = $this->nhaccuatui->getSong($slug);
+            $track = $this->nctSong($slug);
             $lyrics = $this->nhaccuatui->getLyrics($slug, $track);
 
             if (! $lyrics) {
@@ -1697,7 +632,7 @@ class CatalogController extends Controller
             'content_revision' => $this->catalogContentRevision(),
             'model' => $model,
             'statuses' => $statuses,
-            'query' => $request->query(),
+            'query' => $this->cacheableQuery($request->query()),
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
         $payload = Cache::store('file')->remember($cacheKey, now()->addMinutes(5), function () use ($request, $model, $statuses, $transform, $searchField, $scope): array {
@@ -1725,22 +660,12 @@ class CatalogController extends Controller
 
             if ($model === Topic::class) {
                 $topicIds = $pageItems->map(fn (Topic $topic): string => (string) $topic->getKey())->all();
-                $topicCounts = TopicSong::query()
-                    ->whereIn('topic_id', $topicIds)
-                    ->get()
-                    ->groupBy(fn (TopicSong $link): string => (string) $link->topic_id)
-                    ->map(fn (Collection $links): int => $links->count())
-                    ->all();
+                $topicCounts = $topicIds === [] ? [] : EventCounts::by(TopicSong::class, 'topic_id', match: ['topic_id' => ['$in' => $topicIds]]);
             }
 
             if ($model === Genre::class) {
                 $genreIds = $pageItems->map(fn (Genre $genre): string => (string) $genre->getKey())->all();
-                $genreCounts = SongGenre::query()
-                    ->whereIn('genre_id', $genreIds)
-                    ->get()
-                    ->groupBy(fn (SongGenre $link): string => (string) $link->genre_id)
-                    ->map(fn (Collection $links): int => $links->count())
-                    ->all();
+                $genreCounts = $genreIds === [] ? [] : EventCounts::by(SongGenre::class, 'genre_id', match: ['genre_id' => ['$in' => $genreIds]]);
             }
 
             if ($model === Album::class) {
@@ -1751,12 +676,7 @@ class CatalogController extends Controller
                     ->get()
                     ->keyBy(fn (Artist $artist): string => (string) $artist->getKey())
                     ->all();
-                $albumCounts = Song::query()
-                    ->whereIn('album_id', $albumIds)
-                    ->get()
-                    ->groupBy(fn (Song $song): string => (string) $song->album_id)
-                    ->map(fn (Collection $songs): int => $songs->count())
-                    ->all();
+                $albumCounts = $albumIds === [] ? [] : EventCounts::by(Song::class, 'album_id', match: ['album_id' => ['$in' => $albumIds]]);
             }
 
             $data = $pageItems->map(function ($item) use ($model, $transform, $topicCounts, $genreCounts, $albumArtists, $albumCounts): array {
@@ -1789,6 +709,21 @@ class CatalogController extends Controller
         return response()->json($payload);
     }
 
+    /**
+     * The query parameters that can change a catalog response. The whole query string used to be part of the cache
+     * key, so every made-up parameter (?x=1, ?x=2, ...) wrote a new cache file and skipped the cache.
+     *
+     * @param  array<string, mixed>  $query
+     * @return array<string, mixed>
+     */
+    private function cacheableQuery(array $query): array
+    {
+        return array_intersect_key($query, array_flip([
+            'q', 'query', 'page', 'per_page', 'limit', 'topic', 'genre', 'summary', 'daily',
+            'genre_ids', 'artist_ids', 'exclude_song_ids', 'language',
+        ]));
+    }
+
     private function responsePayload(JsonResponse $response): array
     {
         $payload = json_decode($response->getContent(), true);
@@ -1804,7 +739,7 @@ class CatalogController extends Controller
             'model' => $model,
             'slug' => $slug,
             'statuses' => $statuses,
-            'query' => array_diff_key(request()->query(), ['visitor_id' => true]),
+            'query' => $this->cacheableQuery(request()->query()),
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         $payload = Cache::store('file')->remember($cacheKey, now()->addMinutes(5), function () use ($model, $slug, $statuses, $transform, $scope): array {
             $query = $model::query()->whereIn('status', $statuses);
@@ -1850,6 +785,7 @@ class CatalogController extends Controller
 
         if ($includeSongs) {
             $data['songs'] = $this->songsForTopic($topic);
+            $data['songs_truncated'] = $data['song_count'] > count($data['songs']);
         }
 
         return $data;
@@ -1875,8 +811,10 @@ class CatalogController extends Controller
                 ->whereIn('status', ['published', 'draft'])
                 ->whereIn('_id', $genre->songs()->pluck('song_id')->all())
                 ->orderBy('title')
+                ->limit(self::DETAIL_SONG_LIMIT)
                 ->get()
                 ->pipe(fn (Collection $songs): array => $this->localSongsData($songs));
+            $data['songs_truncated'] = $data['song_count'] > count($data['songs']);
         }
 
         return $data;
@@ -1920,8 +858,10 @@ class CatalogController extends Controller
                 ->where('album_id', (string) $album->getKey())
                 ->whereIn('status', ['published', 'draft'])
                 ->orderBy('title')
+                ->limit(self::DETAIL_SONG_LIMIT)
                 ->get()
                 ->pipe(fn (Collection $songs): array => $this->localSongsData($songs));
+            $data['songs_truncated'] = $data['song_count'] > count($data['songs']);
         }
 
         return $data;
@@ -1991,7 +931,10 @@ class CatalogController extends Controller
                 }
             })
             ->orderBy('title')
+            ->limit(self::DETAIL_SONG_LIMIT + 1)
             ->get();
+        $data['songs_truncated'] = $candidateSongs->count() > self::DETAIL_SONG_LIMIT;
+        $candidateSongs = $candidateSongs->take(self::DETAIL_SONG_LIMIT)->values();
         $artistCreditsBySong = $this->songArtistsForCollection($candidateSongs);
         $artistSongs = $candidateSongs
             ->filter(function (Song $song) use ($artistId, $linkedSongIds, $artistCreditsBySong): bool {
@@ -2196,6 +1139,7 @@ class CatalogController extends Controller
             $audio = $audioBySong->get($songId);
             $audioUrl = $audio?->file_url;
             $usesAudioProxy = (bool) ($audio?->premium_only ?? false)
+                || (int) ($song->is_hot ?? 0) === 1
                 || $audio?->source === 'nhaccuatui'
                 || ($song->external_source === 'nhaccuatui' && ($audio === null || blank($audio->source)));
             $audioEndpoint = route('api.v1.songs.audio', ['slug' => $song->slug ?: $song->getKey()]);
@@ -2466,6 +1410,30 @@ class CatalogController extends Controller
         return in_array($id, array_map('strval', is_array($value) ? $value : []), true);
     }
 
+    /**
+     * NhacCuaTui lookup that remembers a failure for two minutes. Any made-up id of letters and digits reaches the
+     * upstream service, and a failed lookup is not cached by the callers, so repeating one would call it every time.
+     */
+    private function nctSong(string $id): array
+    {
+        $store = Cache::store('file');
+        $key = 'api:nct-miss:'.sha1($id);
+
+        if ($store->has($key)) {
+            throw new RuntimeException((string) $store->get($key));
+        }
+
+        try {
+            return $this->nhaccuatui->getSong($id);
+        } catch (RuntimeException $exception) {
+            if (! $exception instanceof HttpExceptionInterface) {
+                $store->put($key, $exception->getMessage(), 120);
+            }
+
+            throw $exception;
+        }
+    }
+
     private function nctTrackData(array $track): array
     {
         $id = (string) ($track['trackId'] ?? '');
@@ -2595,16 +1563,17 @@ class CatalogController extends Controller
             return $stats;
         }
 
-        $favorites = VideoFavorite::query()->whereIn('video_id', $videoIds->all())->get(['video_id', 'actor_id']);
-        foreach ($favorites as $favorite) {
-            $videoId = (string) $favorite->video_id;
-            if (! isset($stats[$videoId])) {
-                continue;
+        // Counted by MongoDB; only the caller's own favorites are read as rows.
+        foreach (EventCounts::by(VideoFavorite::class, 'video_id', match: ['video_id' => ['$in' => $videoIds->all()]]) as $videoId => $count) {
+            if (isset($stats[$videoId])) {
+                $stats[$videoId]['favorite_count'] = $count;
             }
-
-            $stats[$videoId]['favorite_count']++;
-            if ($actorId !== null && (string) $favorite->actor_id === $actorId) {
-                $stats[$videoId]['is_favorite'] = true;
+        }
+        if ($actorId !== null) {
+            foreach (VideoFavorite::query()->whereIn('video_id', $videoIds->all())->where('actor_id', $actorId)->get(['video_id']) as $favorite) {
+                if (isset($stats[(string) $favorite->video_id])) {
+                    $stats[(string) $favorite->video_id]['is_favorite'] = true;
+                }
             }
         }
 
@@ -2672,6 +1641,7 @@ class CatalogController extends Controller
         $primaryArtist = $artists[0] ?? null;
         $audioUrl = $audio?->file_url;
         $usesAudioProxy = (bool) ($audio?->premium_only ?? false)
+            || (int) ($song->is_hot ?? 0) === 1
             || $audio?->source === 'nhaccuatui'
             || ($song->external_source === 'nhaccuatui' && ($audio === null || blank($audio->source)));
         $audioEndpoint = route('api.v1.songs.audio', ['slug' => $song->slug ?: $song->getKey()]);
@@ -2720,6 +1690,9 @@ class CatalogController extends Controller
 
     /**
      * Build chart lists from the published catalog, ordered by most recently added.
+     *
+     * Only the few columns the chart filters read are loaded for the whole catalog; audio files, artist credits and
+     * full documents are loaded afterwards for the songs that actually appear in a chart (at most 10 charts x 50).
      */
     private function chartPayloads(string $dateKey, int $songsPerChart = 50): array
     {
@@ -2727,17 +1700,10 @@ class CatalogController extends Controller
             ->where('status', 'published')
             ->orderByDesc('created_at')
             ->orderByDesc('release_date')
-            ->get();
-        $songIds = $songs->map(fn (Song $song): string => (string) $song->getKey())->filter()->values()->all();
-        $audioBySong = SongAudioFile::query()
-            ->whereIn('song_id', $songIds)
-            ->where('status', 'active')
-            ->where('file_type', 'full')
-            ->get()
-            ->keyBy(fn (SongAudioFile $audio): string => (string) $audio->song_id);
-        $artistCredits = $this->songArtistsForCollection($songs);
+            ->get(['title', 'artist_name', 'country_code', 'created_at', 'release_date']);
         $genreNamesBySong = $this->songGenresForCollection($songs);
-        $charts = [];
+
+        $selections = [];
         foreach ($this->chartDefinitions() as $definition) {
             $filtered = $songs->filter(function (Song $song) use ($definition, $genreNamesBySong): bool {
                 return $definition['filter']($song, $genreNamesBySong[(string) $song->getKey()] ?? []);
@@ -2756,15 +1722,40 @@ class CatalogController extends Controller
                     ->values();
             }
 
-            $chartSongCount = min($filtered->count(), 50);
-            $chartSongs = $filtered->take($songsPerChart)->map(function (Song $song, int $index) use ($audioBySong, $artistCredits): array {
-                $data = $this->compactSongData($song, $audioBySong->get((string) $song->getKey()), $artistCredits[(string) $song->getKey()] ?? []);
+            $selections[] = [$definition, min($filtered->count(), 50), $filtered->take($songsPerChart)];
+        }
 
-                return array_merge($data, [
-                    'rank' => $index + 1,
-                    'trend' => 'same',
-                ]);
-            })->values()->all();
+        $chartSongIds = collect($selections)
+            ->flatMap(fn (array $selection) => $selection[2]->map(fn (Song $song): string => (string) $song->getKey()))
+            ->unique()
+            ->values()
+            ->all();
+        $fullSongs = $chartSongIds === [] ? collect() : Song::query()
+            ->whereIn((new Song)->getKeyName(), $chartSongIds)
+            ->get()
+            ->keyBy(fn (Song $song): string => (string) $song->getKey());
+        $audioBySong = $chartSongIds === [] ? collect() : SongAudioFile::query()
+            ->whereIn('song_id', $chartSongIds)
+            ->where('status', 'active')
+            ->where('file_type', 'full')
+            ->get()
+            ->keyBy(fn (SongAudioFile $audio): string => (string) $audio->song_id);
+        $artistCredits = $this->songArtistsForCollection($fullSongs->values());
+
+        $charts = [];
+        foreach ($selections as [$definition, $chartSongCount, $selected]) {
+            $chartSongs = $selected
+                ->map(fn (Song $song): ?Song => $fullSongs->get((string) $song->getKey()))
+                ->filter()
+                ->values()
+                ->map(function (Song $song, int $index) use ($audioBySong, $artistCredits): array {
+                    $data = $this->compactSongData($song, $audioBySong->get((string) $song->getKey()), $artistCredits[(string) $song->getKey()] ?? []);
+
+                    return array_merge($data, [
+                        'rank' => $index + 1,
+                        'trend' => 'same',
+                    ]);
+                })->values()->all();
             $firstSong = $chartSongs[0] ?? null;
 
             $charts[] = [
@@ -3042,24 +2033,20 @@ class CatalogController extends Controller
 
     private function localSongById(string $slug): ?Song
     {
-        $song = Song::query()->where('slug', $slug)->first();
+        // Blocked songs are not public. The old last resort loaded the whole songs collection to compare slugs, so
+        // any unknown slug cost a full read; the slug column is already matched exactly below.
+        $visible = fn () => Song::query()->whereIn('status', ['published', 'draft']);
+        $song = $visible()->where('slug', $slug)->first();
 
         if (! $song) {
             try {
-                $song = Song::query()->find($slug);
+                $song = $visible()->find($slug);
             } catch (\Throwable) {
                 $song = null;
             }
         }
 
-        if (! $song) {
-            $normalizedSlug = Str::slug($slug);
-            $song = Song::query()->get()->first(
-                fn (Song $candidate): bool => Str::slug((string) $candidate->title) === $normalizedSlug,
-            );
-        }
-
-        return $song ?: Song::query()
+        return $song ?: $visible()
             ->whereIn('external_source', ['nhaccuatui', 'itunes'])
             ->where('external_id', $slug)
             ->first();
@@ -3093,13 +2080,17 @@ class CatalogController extends Controller
             ->whereIn((new Topic)->getKeyName(), $topicLinks->pluck('topic_id')->map('strval')->unique()->values()->all())
             ->get()
             ->keyBy(fn (Topic $topic): string => (string) $topic->getKey());
+        // Only playlists anyone can open: user-made private playlists must not show up on a public song page.
         $playlistsById = $playlistLinks->isEmpty() ? collect() : Playlist::query()
+            ->where('status', 'active')
+            ->whereIn('visibility', ['public', 'unlisted'])
             ->whereIn((new Playlist)->getKeyName(), $playlistLinks->pluck('playlist_id')->map('strval')->unique()->values()->all())
             ->get()
             ->keyBy(fn (Playlist $playlist): string => (string) $playlist->getKey());
 
         $audioUrl = $audio?->file_url;
         $usesAudioProxy = (bool) ($audio?->premium_only ?? false)
+            || (int) ($song->is_hot ?? 0) === 1
             || $audio?->source === 'nhaccuatui'
             || ($song->external_source === 'nhaccuatui' && ($audio === null || blank($audio->source)));
         $audioEndpoint = route('api.v1.songs.audio', ['slug' => $song->slug ?: $song->getKey()]);
@@ -3345,7 +2336,7 @@ class CatalogController extends Controller
         }
 
         $songs = Song::query()
-            ->whereIn((new Song)->getKeyName(), $songIds)
+            ->whereIn((new Song)->getKeyName(), array_slice($songIds, 0, self::DETAIL_SONG_LIMIT))
             ->whereIn('status', ['published', 'draft'])
             ->get();
         $songsById = collect($this->localSongsData($songs))->keyBy('id');

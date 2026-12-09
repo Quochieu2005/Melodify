@@ -187,7 +187,7 @@ function TrendingArtistsSection({ artists, onFollowersChanged }: { artists: Home
   );
 }
 
-export default function MusicDiscoverySections({ playlists, discovery, trendingArtists: initialArtists }: { playlists: Playlist[]; discovery: HomeDiscovery; trendingArtists: HomeTrendingArtist[] }) {
+export default function MusicDiscoverySections({ playlists, mostPlayedPlaylists, mostFavoritedPlaylists, discovery, trendingArtists: initialArtists }: { playlists: Playlist[]; mostPlayedPlaylists: Playlist[]; mostFavoritedPlaylists: Playlist[]; discovery: HomeDiscovery; trendingArtists: HomeTrendingArtist[] }) {
   const [trendingArtists, setTrendingArtists] = useState(initialArtists.filter((artist) => artist.featured_song));
   const sections = useMemo(() => {
     const moodPlaylists = playlists.filter((playlist) => playlist.type === 'mood_today');
@@ -197,9 +197,10 @@ export default function MusicDiscoverySections({ playlists, discovery, trendingA
     return [
       { id: 'top-playlists-heading', title: 'Playlist nổi bật', playlists: popularPlaylists.length ? popularPlaylists : otherPlaylists },
       { id: 'mood-heading', title: 'Tâm Trạng Hôm Nay', playlists: moodPlaylists },
-      { id: 'all-playlists-heading', title: 'Playlist Melodify', playlists: otherPlaylists },
+      { id: 'all-playlists-heading', title: 'Playlist Nghe Nhiều Nhất', playlists: mostPlayedPlaylists },
+      { id: 'favorite-playlists-heading', title: 'Playlist Được Yêu Thích Nhất', playlists: mostFavoritedPlaylists },
     ];
-  }, [playlists]);
+  }, [playlists, mostPlayedPlaylists, mostFavoritedPlaylists]);
 
   return <>
     <SongSection id="new-releases-heading" title="Single Mới Phát Hành" songs={discovery.single_new_releases} />

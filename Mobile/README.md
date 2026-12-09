@@ -4,8 +4,8 @@
 
 ## 1. Công nghệ
 
-- Expo SDK 57.
-- React Native 0.86.
+- Expo SDK 58.
+- React Native 0.88.
 - TypeScript.
 - Expo Router với file-based routing.
 - React Native Web cho môi trường web.
@@ -90,44 +90,9 @@ Không viết toàn bộ giao diện, logic gọi API và xử lý state trực 
 
 Khi pull dự án về, hãy tìm code theo tên chức năng trong `src/components/`. Mỗi chức năng của ứng dụng phải nằm trong một folder riêng, để người đọc có thể biết ngay screen, component, API và type của chức năng đó đang ở đâu. Không dồn code của nhiều chức năng vào một route hoặc một component lớn.
 
-Hiện tại project đã có các folder `home`, `music`, `player` và `shared`. Khi thêm chức năng mới, hãy tạo thêm folder theo tên chức năng thật như `playlist`, `profile` hoặc tên phù hợp với nghiệp vụ:
+Route nằm trong `src/app/`, component theo chức năng trong `src/components/`, màn hình trong `src/screens/`, API và tiện ích trong `src/lib/`.
 
-```text
-Mobile/
-├── src/
-│   ├── app/
-│   │   ├── index.tsx             # Redirect từ / đến /home
-│   │   ├── home/
-│   │   │   └── index.tsx         # Route /home, chỉ gọi HomeScreen
-│   │   ├── explore.tsx           # Chỉ gọi component explore
-│   ├── components/
-│   │   ├── layout/
-│   │   │   ├── AppLayout.tsx
-│   │   │   └── index.ts            # Export layout dùng chung
-│   │   ├── home/
-│   │   │   ├── HomeScreen.tsx
-│   │   │   ├── RecommendedSongs.tsx
-│   │   │   └── index.ts
-│   │   ├── music/
-│   │   │   ├── SongCard.tsx
-│   │   │   ├── SongList.tsx
-│   │   │   └── index.ts
-│   │   ├── player/
-│   │   │   ├── MusicPlayer.tsx
-│   │   │   ├── PlayerControls.tsx
-│   │   │   └── index.ts
-│   │   └── shared/
-│   │       ├── AppButton.tsx
-│   │       ├── AppModal.tsx
-│   │       ├── Loading.tsx
-│   │       └── index.ts
-│   ├── lib/
-│   │   └── api.ts
-│   ├── hooks/
-│   ├── constants/
-│   └── types/
-└── app.json
-```
+Ứng dụng có giao diện sáng và tối. Style của màn hình đi qua `useAdaptiveStyles` (`src/hooks/use-adaptive-styles.ts`), hàm này đổi các màu viết sẵn theo giao diện đang dùng.
 
 ### Quy tắc bắt buộc
 
